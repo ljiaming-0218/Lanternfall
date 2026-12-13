@@ -25,16 +25,18 @@ export const MAP_FLOORS = 15; // 3 cabins x 5 depths, floor 14 boss
 export const MAP_NODES = 27; // 3 cabins x 9 nodes, whatever the skeleton
 export const actOf = (floor) => Math.min(3, Math.floor(floor / 5) + 1);
 
-/** Three cabin skeletons (node counts per depth). Each cabin picks one by
- * seed, so a run mixes shapes instead of repeating one rigid diamond:
- *  - diamond: wide entry funneling to the gate (the original shape)
- *  - fork:    narrow entry that splits open mid-cabin, then converges
- *  - hourglass: wide entry pinched through a single choke room, fans out
- * Every skeleton is 9 nodes ending merge -> gate, keeping saves/scaling. */
+/** Three cabin skeletons (node counts + x-centre per depth). Each cabin
+ * picks one by seed. All three are deliberately asymmetric — no mirrored
+ * diamond: rows drift sideways as you climb, entries and gates sit off
+ * centre, and the wide/narrow rows land at different depths:
+ *  - leftClimb: wide low-left entry, narrows while drifting right
+ *  - rightFork: entry high-right, splits open, pinches, reopens off-centre
+ *  - zigzag:    single off-centre door, fans wide, folds back across
+ * Every skeleton is 9 nodes ending in a single gate, keeping saves/scaling. */
 export const MAP_SKELETONS = [
-  { name: "diamond",   counts: [3, 2, 2, 1, 1] },
-  { name: "fork",      counts: [2, 3, 2, 1, 1] },
-  { name: "hourglass", counts: [3, 1, 3, 1, 1] },
+  { name: "leftClimb", counts: [3, 2, 2, 1, 1], centres: [36, 44, 57, 66, 58] },
+  { name: "rightFork", counts: [2, 3, 1, 2, 1], centres: [63, 54, 40, 49, 57] },
+  { name: "zigzag",    counts: [1, 3, 2, 2, 1], centres: [29, 57, 37, 63, 52] },
 ];
 export const CABIN_COUNTS = MAP_SKELETONS[0].counts; // legacy export
 
@@ -50,13 +52,16 @@ const ENTRY_OK = new Set(["battle", "mystery", "treasure"]); // no elite/shop/re
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 
-/** Irregular x positions for a row: even slots + seeded jitter, repaired
- * so neighbours keep a readable gap and nothing leaves the board. */
-function rowXs(count, rng) {
-  if (count === 1) return [clamp(50 + rng() * 16 - 8, 38, 62)];
+/** Irregular x positions for a row: slots spread around the skeleton's
+ * drifting centre + seeded jitter, repaired so neighbours keep a readable
+ * gap and nothing leaves the board. Single rooms sit at the drift centre,
+ * never dead-centre. */
+function rowXs(count, rng, centre) {
+  if (count === 1) return [clamp(centre + rng() * 12 - 6, 16, 84)];
+  const spread = count === 2 ? 36 : 64;
   const xs = [];
   for (let s = 0; s < count; s++)
-    xs.push(clamp(14 + (72 * s) / (count - 1) + rng() * 14 - 7, 9, 91));
+    xs.push(clamp(centre - spread / 2 + (spread * s) / (count - 1) + rng() * 14 - 7, 9, 91));
   xs.sort((a, b) => a - b);
   for (let s = 1; s < count; s++) xs[s] = Math.max(xs[s], xs[s - 1] + 21);
   if (xs[count - 1] > 91) { xs[count - 1] = 91;
@@ -84,8 +89,11 @@ function buildCandidate(rng) {
     // Deal mid-cabin types slot by slot; the elite never lands on a
     // single-node row (choke/merge), where it would be unavoidable.
     const midSlots = [];
-    for (let d = 1; d <= 3; d++) { if (d === 3 && mergeType) continue;
-      for (let s2 = 0; s2 < skel.counts[d]; s2++) midSlots.push({ d, s: s2, type: null }); }
+    for (let d = 1; d <= 3; d++)
+      for (let s2 = 0; s2 < skel.counts[d]; s2++) {
+        if (d === 3 && mergeType && s2 === 0) continue; // pre-boss rest slot
+        midSlots.push({ d, s: s2, type: null });
+      }
     const eliteSlots = midSlots.filter((sl) => skel.counts[sl.d] > 1);
     if (rest.includes("elite") && eliteSlots.length) {
       eliteSlots[Math.floor(rng() * eliteSlots.length)].type = "elite";
@@ -95,10 +103,10 @@ function buildCandidate(rng) {
     for (const sl of midSlots) if (!sl.type) sl.type = dealt.pop();
     const midTypeOf = (d, s2) => midSlots.find((sl) => sl.d === d && sl.s === s2).type;
     for (let d = 0; d < 5; d++) {
-      const f = cabin * 5 + d, count = skel.counts[d], xs = rowXs(count, rng);
+      const f = cabin * 5 + d, count = skel.counts[d], xs = rowXs(count, rng, skel.centres[d]);
       floors.push(xs.map((x, s) => ({
         id: `f${f}n${s}`, floor: f, slot: s,
-        type: d === 0 ? entryTypes[s] : d === 4 ? gate : d === 3 && mergeType ? mergeType : midTypeOf(d, s),
+        type: d === 0 ? entryTypes[s] : d === 4 ? gate : d === 3 && mergeType && s === 0 ? mergeType : midTypeOf(d, s),
         next: [], cabin: cabin + 1, skeleton: skel.name,
         branch: d <= 2 ? (x < 38 ? 0 : x > 62 ? 2 : 1) : null,
         x, yOff: rng() * 5 - 2.5,

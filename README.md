@@ -17,7 +17,8 @@ python3 -m http.server 8000
 ## How it plays
 
 - Three-cabin graph map (27 nodes): each cabin is seed-generated from
-  one of three skeletons (diamond / fork / hourglass) with randomized
+  one of three asymmetric skeletons (left-climb / right-fork / zigzag)
+  with randomized
   rooms, edges and layout — crossable branches, loop-back through
   cleared rooms, elites you can walk around, boss atop the third cabin
 - Bilingual (中文 / English), playable on desktop and mobile landscape;
