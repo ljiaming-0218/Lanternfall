@@ -64,7 +64,7 @@ export const ENEMY_LIBRARY = {
       { kind: "attack", value: 6, hits: 3, label: "Choir of teeth" },
       { kind: "heal", value: 10, label: "Drinks the tide" },
     ] },
-  maw: { name: "The Maw That Swallowed the Moon", hp: [170, 170], art: "maw", tier: 4, boss: true,
+  maw: { name: "The Maw That Swallowed the Moon", hp: [185, 185], art: "maw", tier: 4, boss: true,
     moves: [
       { kind: "attack", value: 15, label: "Moonbite" },
       { kind: "attack", value: 7, hits: 3, label: "Thousand teeth" },

@@ -773,3 +773,128 @@ button, .card, .enemy, .map-node, .room-option {
   .enemy svg { height: clamp(51px, 17dvh, 86px); width: auto; }
   .enemy.boss-enemy svg { height: clamp(75px, 24dvh, 120px); width: auto; }
 }
+
+/* ======================================================================
+   v3 core: Light Window （手牌光窗） + Burn （焚牌）
+   Lit cards glow warm from the left; dark cards wear a violet-black frame
+   with rewritten numbers. Boundary line + zone labels sit between them.
+   ====================================================================== */
+#hand-tools { width: 100%; max-width: 1240px; display: flex; align-items: center;
+  justify-content: center; gap: 10px; padding: 2px 4px 0; flex-wrap: wrap; }
+#zone-status { font-size: 12.5px; font-weight: 900; letter-spacing: 1px;
+  color: var(--gold); text-shadow: 0 0 10px rgba(245,185,66,.55); min-width: 118px;
+  text-align: right; }
+#btn-dial, #btn-burn { display: flex; flex-direction: column; align-items: center; gap: 0;
+  font-weight: 900; font-size: 14.5px; line-height: 1.15; padding: 6px 16px 7px;
+  border-radius: 11px; cursor: pointer; transition: transform .12s, filter .12s; }
+#btn-dial small, #btn-burn small { font-size: 9.5px; font-weight: 700; opacity: .75;
+  letter-spacing: .4px; }
+#btn-dial { background: linear-gradient(180deg, rgba(245,185,66,.24), rgba(120,72,8,.32));
+  border: 1.5px solid rgba(255,207,122,.85); color: #ffe2a8;
+  box-shadow: 0 0 16px rgba(245,185,66,.28); }
+#btn-burn { background: linear-gradient(180deg, rgba(168,107,255,.22), rgba(46,16,84,.4));
+  border: 1.5px solid rgba(190,150,255,.8); color: #e3d0ff;
+  box-shadow: 0 0 16px rgba(168,107,255,.25); }
+#btn-dial:hover:not(:disabled), #btn-burn:hover:not(:disabled) { transform: translateY(-2px); }
+#btn-dial:disabled, #btn-burn:disabled { filter: grayscale(.85) brightness(.55);
+  cursor: not-allowed; box-shadow: none; }
+#btn-burn.burn-active { background: linear-gradient(180deg, #ff8c32, #b33a12);
+  border-color: #ffd2a8; color: #fff4e6;
+  box-shadow: 0 0 24px rgba(255,140,50,.75); animation: burnPulse 1s ease-in-out infinite; }
+@keyframes burnPulse { 0%,100% { box-shadow: 0 0 16px rgba(255,140,50,.55); }
+  50% { box-shadow: 0 0 30px rgba(255,140,50,.95); } }
+#keeper-art { cursor: pointer; }
+
+/* boundary between lit and dark */
+.light-boundary { flex: none; align-self: stretch; width: 16px; margin: 6px 1px 26px;
+  position: relative; z-index: 5;
+  border-left: 2.5px dashed rgba(255,207,122,.95);
+  filter: drop-shadow(3px 0 7px rgba(168,107,255,.8)) drop-shadow(-3px 0 7px rgba(245,185,66,.8)); }
+.zone-label { position: absolute; top: -4px; font-size: 10.5px; font-weight: 900;
+  letter-spacing: 1.5px; white-space: nowrap; padding: 1px 6px; border-radius: 999px; }
+.lit-label { right: 6px; color: #3a2404; background: linear-gradient(180deg,#ffe2a8,#f5b942);
+  box-shadow: 0 0 12px rgba(245,185,66,.8); }
+.dark-label { left: 6px; color: #e3d0ff; background: linear-gradient(180deg,#3a1a63,#170a2e);
+  border: 1px solid rgba(190,150,255,.85); box-shadow: 0 0 12px rgba(168,107,255,.7); }
+
+/* lit vs dark card frames */
+#hand .card.lit-card { box-shadow: 0 12px 26px rgba(0,0,0,.7),
+  0 0 18px rgba(245,185,66,.38), inset 0 0 0 1px rgba(255,226,168,.5); }
+#hand .card.dark-card { border-color: #8a5cff;
+  background: linear-gradient(165deg, #1d1033, #0d0620 72%, #06030f);
+  box-shadow: 0 12px 26px rgba(0,0,0,.85), 0 0 16px rgba(138,92,255,.5),
+    inset 0 0 22px rgba(88,28,180,.45); }
+#hand .card.dark-card .card-name { color: #d9c2ff; }
+#hand .card.dark-card .card-art { background: radial-gradient(circle at 50% 42%,
+  rgba(168,107,255,.3), rgba(10,2,24,.75) 80%); border-color: rgba(190,150,255,.5); }
+#hand .card.dark-card .card-icon { color: #c9a6ff; filter: drop-shadow(0 0 7px rgba(168,107,255,.8)); }
+#hand .card.dark-card .card-type { color: rgba(205,175,255,.65); }
+#hand .card.dark-card .card-cost { background: radial-gradient(circle at 38% 30%,
+  #e3d0ff, #8a5cff 55%, #3a1a63); border-color: #d9c2ff; color: #1d0b38; }
+.dark-tag { font-size: 9.5px; font-weight: 900; letter-spacing: .6px; text-align: center;
+  color: #d9c2ff; background: rgba(88,28,180,.38); border: 1px solid rgba(190,150,255,.65);
+  border-radius: 6px; padding: 2px 3px; margin-top: 3px; line-height: 1.2; }
+.dark-orig { opacity: .55; font-size: .82em; }
+.card-text .dark-num { color: #c9a6ff; text-shadow: 0 0 8px rgba(168,107,255,.9); }
+.card-cost .dark-orig { margin-right: 2px; }
+
+/* burn pick mode: every hand card is kindling */
+#hand.burn-mode .card.burn-target { border-color: #ff8c32;
+  box-shadow: 0 12px 26px rgba(0,0,0,.8), 0 0 20px rgba(255,140,50,.65);
+  animation: burnPulse 1.1s ease-in-out infinite; }
+#hand.burn-mode .card.burn-target:hover { filter: brightness(1.18); }
+
+@media (max-height: 500px) {
+  #hand-tools { gap: 7px; padding-top: 0; }
+  #zone-status { font-size: 10.5px; min-width: 0; }
+  #btn-dial, #btn-burn { font-size: 12px; padding: 4px 11px 5px; min-height: 34px; }
+  #btn-dial small, #btn-burn small { display: none; }
+  .light-boundary { margin-bottom: 16px; }
+  .zone-label { font-size: 9px; }
+  .dark-tag { font-size: 8.5px; }
+}
+
+/* v3 layout fix: boundary above cards, reclaim vertical space for hand-tools */
+.light-boundary { z-index: 40; }
+.zone-label { top: -21px; z-index: 41; }
+.dark-orig { text-decoration: line-through 2px rgba(255,120,150,.9); }
+#arena { min-height: 208px; }
+#hand { padding-bottom: 14px; }
+@media (max-height: 500px) { #arena { min-height: 0; } .zone-label { top: -17px; } }
+.zone-label { top: -26px; }
+.lit-label { right: 10px; } .dark-label { left: 10px; }
+@media (max-height: 500px) { .zone-label { top: -20px; } }
+@media (max-height: 500px) {
+  #zone-status { display: none; }
+  #battle-log { font-size: 10.5px; min-height: 14px; }
+  .card-art { padding: 2px 0 1px; } .card-icon { width: 20px; height: 20px; }
+  .card-name { min-height: 17px; }
+}
+@media (max-height: 500px) {
+  #hand-row { padding-bottom: 6px; }
+  #hand { padding-bottom: 6px; }
+  #screen-battle { padding-bottom: 4px; }
+}
+
+/* v3 seal pass: no floating zone labels; tools lifted clear of hand/orb;
+   dark-face hint = one minimal line pinned inside card bottom. */
+.zone-label{display:none!important}
+#hand-tools{gap:18px;margin-top:-8px;padding:0 4px 8px;position:relative;z-index:45}
+#btn-dial,#btn-burn{transform:translateY(-4px)}
+#btn-dial:hover:not(:disabled),#btn-burn:hover:not(:disabled){transform:translateY(-6px)}
+#hand{padding-top:16px}
+#hand .card-art{padding:2px 0 1px}
+#hand .card-icon{width:30px;height:30px}
+.card-foot{margin-top:auto;display:flex;align-items:center;justify-content:center;gap:5px;
+  min-height:15px;overflow:hidden;white-space:nowrap}
+.card-foot .dark-tag{margin:0;padding:1px 5px;font-size:9px;line-height:1.25;border-radius:5px}
+.card-foot .light-tag,.card-foot .exhaust-tag{font-size:9px;letter-spacing:.4px}
+@media (max-height:500px){
+ #hand-tools{gap:12px;margin-top:-4px;padding-bottom:5px}
+ #hand{padding-top:10px}
+ #hand .card-icon{width:20px;height:20px}
+ .card-foot{min-height:12px}.card-foot .dark-tag{font-size:8px}
+}
+.card-foot{gap:3px}.card-foot .light-tag,.card-foot .exhaust-tag{font-size:8px;letter-spacing:0}
+#hand-tools{margin-top:2px}
+#battle-log{position:relative;z-index:46}

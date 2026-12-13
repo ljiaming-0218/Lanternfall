@@ -9,9 +9,9 @@ import { cardNameZh, cardTextZh, getLang, relicNameZh, relicTextZh } from "./i18
 export const CARD_LIBRARY = {
   // ---- starter deck ----
   lampStrike: { name: "Lamp Strike", cost: 1, type: "attack", rarity: "starter", icon: "flame", light: 2,
-    text: "Deal <b>6</b> damage.", dmg: 6, plus: { dmg: 9, text: "Deal <b>9</b> damage." } },
+    text: "Deal <b>7</b> damage.", dmg: 7, plus: { dmg: 9, text: "Deal <b>9</b> damage." } },
   tideGuard: { name: "Tide Guard", cost: 1, type: "skill", rarity: "starter", icon: "wave",
-    text: "Gain <b>5</b> Block.", block: 5, plus: { block: 8, text: "Gain <b>8</b> Block." } },
+    text: "Gain <b>6</b> Block.", block: 6, plus: { block: 8, text: "Gain <b>8</b> Block." } },
   flare: { name: "Signal Flare", cost: 1, type: "attack", rarity: "starter", icon: "flare", light: 2,
     text: "Deal <b>4</b>. Apply <b>1</b> Glow-mark (+50% taken).",
     dmg: 4, vulnerable: 1, plus: { dmg: 6, vulnerable: 2,

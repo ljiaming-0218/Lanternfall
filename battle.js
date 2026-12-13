@@ -18,6 +18,8 @@ export function newBattle(player, enemies, rng) {
     ward: 0, storm: 0, weak: 0, vulnerable: 0,
     light: 5, dimSkillUsed: false, // Lantern Light 0..10 — see lightTier/lightBonus below
     cardsPlayed: 0,
+    // v3 core: Light Window + Burn. dialUsed resets each turn, burnUsed per battle.
+    dialUsed: false, burnUsed: false,
     // expansion state
     nextOil: 0, thorns: 0, searingHood: 0, hoodUsed: false, noonBeacon: false,
     trenchEcho: 0, salineMist: 0, retainBlock: 0, refractNext: false,
@@ -33,6 +35,59 @@ export function lightTier(light) {
 export function lightBonus(light) {
   return light >= 8 ? 2 : light >= 4 ? 1 : 0;
 }
+/**
+ * Light Window (v3 core): the lantern lights the hand from the left.
+ * DIM lights 1 card, LIT lights 3, BLAZING lights the whole hand.
+ * Cards past the window sit in the Dark and mutate when played:
+ *  - Attack: direct damage halved (floor, min 1), applies 2 Brine once per card.
+ *  - Skill: +3 Block, Lantern Light -1.
+ *  - Power: costs 1 less Oil (min 0), Lantern Light -2.
+ * Playing a card shifts the rest left; new draws enter at the far right.
+ */
+export function litCount(light, handSize = Infinity) {
+  const n = light >= 8 ? Infinity : light >= 4 ? 3 : 1;
+  return Math.min(n, handSize);
+}
+/** Is this hand card currently outside the Light Window? */
+export function isDarkCard(battle, card) {
+  const idx = battle.hand.indexOf(card);
+  return idx >= 0 && idx >= litCount(battle.light);
+}
+/** Oil cost right now (dark Powers are 1 cheaper). */
+export function effectiveCost(battle, card) {
+  const d = cardDef(card);
+  return isDarkCard(battle, card) && d.type === "power"
+    ? Math.max(0, d.cost - 1) : d.cost;
+}
+
+/** Dial the lamp (once per turn, free): leftmost hand card rotates to the right end. */
+export function rotateHand(battle, events) {
+  if (battle.over || battle.dialUsed || battle.hand.length < 2) return false;
+  battle.hand.push(battle.hand.shift());
+  battle.dialUsed = true;
+  events.push({ kind: "info", text: t("logDial") });
+  return true;
+}
+
+/**
+ * Burn a hand card (once per battle): permanently remove it from the run's
+ * deck, gain 1 Oil, +2 Lantern Light, draw 1. Forbidden at 5 or fewer cards.
+ */
+export function burnCard(player, battle, card, events) {
+  const idx = battle.hand.indexOf(card);
+  if (battle.over || battle.burnUsed || idx < 0 || player.deck.length <= 5) return false;
+  battle.hand.splice(idx, 1);
+  const deckIdx = player.deck.indexOf(card);
+  if (deckIdx >= 0) player.deck.splice(deckIdx, 1);
+  battle.burnUsed = true;
+  battle.energy += 1;
+  battle.light = Math.min(10, battle.light + 2);
+  events.push({ kind: "burn", who: "keeper", amount: 2,
+    text: t("logBurn", { name: cardDisplayName(card), n: player.deck.length }) });
+  drawCards(battle, 1, events);
+  return true;
+}
+
 const LIGHT_NAME = /light|lantern|ember|flare|beacon|lamp|flame|wick|prism|nova/i;
 /** How much Lantern Light playing this card kindles (0 = not a light card). */
 export function cardLightGain(card) {
@@ -43,7 +98,7 @@ export function cardLightGain(card) {
 
 export function startPlayerTurn(player, battle, events) {
   battle.block = Math.min(battle.retainBlock || 0, battle.block);
-  battle.dimSkillUsed = false; battle.hoodUsed = false;
+  battle.dimSkillUsed = false; battle.hoodUsed = false; battle.dialUsed = false;
   battle.energy = battle.maxEnergy + (player.relics.includes("brassKey") ? 1 : 0) + (battle.nextOil || 0);
   battle.nextOil = 0;
   if (battle.salineMist > 0) {
@@ -79,7 +134,7 @@ export function drawCards(battle, count, events) {
 }
 
 /** Damage after Radiance / relics / Glow-mark / Dim are applied. */
-export function previewDamage(player, battle, card, enemy, alreadyLit = false) {
+export function previewDamage(player, battle, card, enemy, alreadyLit = false, dark = false) {
   const d = cardDef(card);
   // Before playing, preview the brightness after this card kindles; during
   // resolution the light has already risen, so don't count the gain twice.
@@ -96,6 +151,8 @@ export function previewDamage(player, battle, card, enemy, alreadyLit = false) {
   if (d.execute && enemy && enemy.hp * 2 <= enemy.maxHp) dmg *= 2;
   if (battle.weak > 0) dmg = Math.floor(dmg * 0.75);
   if (enemy && enemy.vulnerable > 0) dmg = Math.floor(dmg * 1.5);
+  // Dark-face Attack: direct damage halved (floor, minimum 1).
+  if (dark && d.type === "attack" && d.dmg) dmg = Math.max(1, Math.floor(dmg / 2));
   return Math.max(0, dmg);
 }
 
@@ -147,9 +204,13 @@ export function healKeeper(player, amount, events, source) {
 export function playCard(player, battle, card, target, events) {
   const d = cardDef(card);
   const idx = battle.hand.indexOf(card);
-  if (idx < 0 || battle.over || d.cost > battle.energy) return false;
+  // Light Window: zone is judged at the moment of play, before this card
+  // kindles the lantern. Playing shifts the remaining hand left.
+  const dark = idx >= litCount(battle.light);
+  const cost = dark && d.type === "power" ? Math.max(0, d.cost - 1) : d.cost;
+  if (idx < 0 || battle.over || cost > battle.energy) return false;
   battle.hand.splice(idx, 1);
-  battle.energy -= d.cost;
+  battle.energy -= cost;
   battle.cardsPlayed++;
   const name = cardDisplayName(card);
   events.push({ kind: "play", text: t("logPlay", { name }) });
@@ -182,6 +243,18 @@ export function playCard(player, battle, card, target, events) {
     battle.dimSkillUsed = true; battle.block += 3;
     events.push({ kind: "block", who: "keeper", amount: 3, text: t("logDimShelter") });
   }
+  // Dark-face mutations (Skill / Power; Attack mutates its damage below).
+  if (dark && d.type === "skill") {
+    battle.block += 3;
+    battle.light = Math.max(0, battle.light - 1);
+    events.push({ kind: "block", who: "keeper", amount: 3, text: t("logDarkSkill", { name }) });
+  }
+  if (dark && d.type === "power") {
+    battle.light = Math.max(0, battle.light - 2);
+    events.push({ kind: "status", who: "keeper", text: t("logDarkPower", { name, light: battle.light }) });
+  }
+  if (dark && d.type === "attack")
+    events.push({ kind: "status", who: "keeper", text: t("logDarkAttack", { name }) });
 
   const alive = () => battle.enemies.filter((e) => e.hp > 0);
   let lifestealPool = 0;
@@ -198,8 +271,14 @@ export function playCard(player, battle, card, target, events) {
       const hits = d.hits || 1;
       for (let h = 0; h < hits && enemy.hp > 0; h++) {
         const dealt = damageEnemy(player, battle, enemy,
-          previewDamage(player, battle, card, enemy, true), events, name, bonus);
+          previewDamage(player, battle, card, enemy, true, dark), events, name, bonus);
         if (d.lifesteal) lifestealPool += dealt;
+      }
+      // Dark-face Attack: +2 Brine, once per card per enemy (not per hit).
+      if (dark && d.type === "attack" && enemy.hp > 0) {
+        enemy.brine += 2;
+        events.push({ kind: "status", who: enemy.uid,
+          text: t("logDarkBrine", { name: enemyDisplayName(enemy) }) });
       }
     }
   }

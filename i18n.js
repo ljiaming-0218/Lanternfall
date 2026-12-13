@@ -61,7 +61,7 @@ const STRINGS = {
     tagline: "The lighthouse sank a hundred years ago. Its lamp still burns on the ocean floor — and everything in the dark wants it out.",
     howto: "You are the Keeper. Climb the drowned tower room by room: fight the things that nest in its stairwells, draft new cards after every battle, rest at air pockets, trade with the tide-merchant, and relight the lamp by defeating <b>The Maw That Swallowed the Moon</b>.",
     ruleOil: "◆ 3 oil a turn", ruleDraw: "◆ draw 5 cards",
-    ruleKindle: "◆ kindle Lantern Light for +1/+2 attack", ruleIntents: "◆ read enemy intents",
+    ruleKindle: "◆ light window: lit true, dark mutates", ruleIntents: "◆ read enemy intents",
     begin: "Begin the Descent",
     keysLine: "Mouse / touch: tap a card, then tap a target &nbsp;·&nbsp; Keys: <kbd>1</kbd>–<kbd>9</kbd> play card, <kbd>←</kbd><kbd>→</kbd> aim, <kbd>Space</kbd> end turn, <kbd>D</kbd> deck, <kbd>M</kbd> map",
     mapTitle: "The Drowned Tower",
@@ -76,11 +76,23 @@ const STRINGS = {
     drawPile: "Draw pile", discardPile: "Discard pile",
     oilTitle: "Lamp oil — spent to play cards, refilled each turn",
     endTurn: "End Turn", oilCost: "Oil cost",
-    lightTag: "◆ LIGHT +{n}", exhaustTag: "EXHAUST",
+    lightTag: "◆Lt+{n}", exhaustTag: "EXH.",
     typeAttack: "attack", typeSkill: "skill", typePower: "power",
     rarityStarter: "starter", rarityCommon: "common", rarityUncommon: "uncommon", rarityRare: "rare",
-    bossHint: "The Maw uncoils around the lamp. When it inhales, block everything.",
-    battleHint: "Tap a card, then its target. Light cards raise Lantern Light; attacks gain +1 at LIT, +2 at BLAZING; in DIM your first Skill gains +3 Block.",
+    bossHint: "The Maw uncoils around the lamp. When it inhales, block everything. Lit cards play true; dark cards mutate; playing shifts the hand left.",
+    battleHint: "Lit cards play true; dark cards mutate; playing shifts the hand left. The lantern lights your hand from the left — DIM 1 card, LIT 3, BLAZING all.",
+    windowHint: "Lit cards play true; dark cards mutate; playing shifts the hand left.",
+    zoneLit: "LIT", zoneDark: "DARK", zoneAllLit: "Whole hand lit",
+    darkTagAttack: "½dmg·+2Brine",
+    darkTagSkill: "+3Blk·Lt-1",
+    darkTagPower: "cost-1·Lt-2",
+    dialLamp: "Dial Lamp", dialLampSub: "left card → right end · 1/turn",
+    dialUsed: "Dial used this turn", dialNeedCards: "Need at least 2 cards to dial.",
+    burnCard: "Burn Card", burnCardSub: "once per battle · +1 Oil, +2 Light, draw 1",
+    burnPick: "Burning: tap a hand card to destroy it forever (+1 Oil, +2 Light, draw 1). Tap Burn again or Esc to cancel.",
+    burnUsed: "Already burned a card this battle.",
+    burnTooFew: "Your deck is too thin to burn (5 or fewer cards).",
+    burnCancel: "Burn cancelled.",
     sceneBossLog: "The Maw inhales the sea — SWALLOW THE LIGHT lands next turn. Block, or end it now.",
     notOil: "Not enough oil for {name} (needs {cost}).",
     readyLog: "<b>{name}</b> ready — tap an enemy to strike",
@@ -158,6 +170,13 @@ const STRINGS = {
         end of your turn; in <b>DIM (0-3)</b> your first Skill each turn gains +3 Block,
         and the dark closes in around the arena.</li>
       <li><b>Hand:</b> draw 5 cards a turn; leftovers are discarded. Empty draw pile? The discard shuffles back in.</li>
+      <li><b>Light Window:</b> the lantern lights your hand from the left — DIM 1 card, LIT 3,
+        BLAZING all. Lit cards play true; cards in the <b>Dark</b> mutate: Attacks deal half
+        damage but apply 2 Brine, Skills gain +3 Block and dim the light by 1, Powers cost
+        1 less and dim it by 2. Playing a card shifts the hand left; new draws enter at the
+        right. <b>Dial Lamp</b> (once a turn, free) rotates the leftmost card to the right end.</li>
+      <li><b>Burn:</b> once per battle, burn a hand card in the lamp — it leaves your deck
+        forever, and you gain 1 Oil, +2 Light and draw 1. Not allowed at 5 or fewer cards.</li>
       <li><b>Intents:</b> the badge over each enemy is its next move — crossed swords attack
         damage, shield block, arrow buff, spiral debuff, warning triangle a charged
         mega-hit next turn. Block what you cannot kill.</li>
@@ -184,6 +203,12 @@ const STRINGS = {
     logLightRise: "Lantern Light rises to <b>{light}</b> ({tier}{attacks}).",
     logLightAttacks: ", attacks +{n}",
     logDimShelter: "DIM shelter: first Skill +3 Block.",
+    logDarkAttack: "Dark face: {name} strikes crooked — half damage, +2 Brine.",
+    logDarkBrine: "Dark brine coats {name} (+2).",
+    logDarkSkill: "Dark face: {name} thickens the gloom — +3 Block, Light -1.",
+    logDarkPower: "Dark face: {name} feeds on the dark — Light falls to {light}.",
+    logDial: "You dial the lamp — the leftmost card drifts to the dark end.",
+    logBurn: "You burn <b>{name}</b> in the lamp: +1 Oil, +2 Light, draw 1. Deck now {n} cards.",
     logMirror: "Mirror Shield: +{n} Block.",
     logReflected: "Reflected light",
     logLifesteal: "Leviathan Bite",
@@ -226,7 +251,7 @@ const STRINGS = {
     tagline: "灯塔在一百年前沉入海底。它的灯仍在洋底燃烧——而黑暗中的一切，都想把它熄灭。",
     howto: "你是守塔人。逐间攀登这座溺亡之塔：击退盘踞在楼梯间的怪物，每场战斗后构筑新卡，在气穴中休整，与潮汐商人交易，最终击败<b>噬月巨口</b>，重新点亮塔灯。",
     ruleOil: "◆ 每回合 3 点灯油", ruleDraw: "◆ 抽 5 张牌",
-    ruleKindle: "◆ 点燃灯火，攻击 +1/+2", ruleIntents: "◆ 看清敌人意图",
+    ruleKindle: "◆ 光窗：光域原效，暗域畸变", ruleIntents: "◆ 看清敌人意图",
     begin: "开始下潜攀登",
     keysLine: "鼠标 / 触控：点一张牌，再点目标 &nbsp;·&nbsp; 按键：<kbd>1</kbd>–<kbd>9</kbd> 出牌，<kbd>←</kbd><kbd>→</kbd> 瞄准，<kbd>空格</kbd> 结束回合，<kbd>D</kbd> 牌组，<kbd>M</kbd> 地图",
     mapTitle: "溺亡之塔",
@@ -244,8 +269,20 @@ const STRINGS = {
     lightTag: "◆ 灯火 +{n}", exhaustTag: "消耗",
     typeAttack: "攻击", typeSkill: "技能", typePower: "能力",
     rarityStarter: "初始", rarityCommon: "普通", rarityUncommon: "精良", rarityRare: "稀有",
-    bossHint: "噬月巨口盘绕着塔灯。当它吸气时，把一切都格挡下来。",
-    battleHint: "点一张牌，再点它的目标。光系牌提升灯火；燃明时攻击 +1，炽辉时 +2；微光时第一张技能牌额外 +3 格挡。",
+    bossHint: "噬月巨口盘绕着塔灯。当它吸气时，把一切都格挡下来。光域打原效，暗域发畸变，打牌左移。",
+    battleHint: "光域打原效，暗域发畸变，打牌左移。提灯从左照亮手牌——微光亮 1 张，燃明亮 3 张，炽辉全亮。",
+    windowHint: "光域打原效，暗域发畸变，打牌左移。",
+    zoneLit: "光域", zoneDark: "暗域", zoneAllLit: "手牌全亮",
+    darkTagAttack: "半伤·+2盐蚀",
+    darkTagSkill: "+3甲·灯-1",
+    darkTagPower: "费-1·灯-2",
+    dialLamp: "拨灯", dialLampSub: "最左牌→最右 · 每回合1次",
+    dialUsed: "本回合已拨过灯", dialNeedCards: "至少 2 张手牌才能拨灯。",
+    burnCard: "焚牌", burnCardSub: "每战1次 · +1油 +2灯火 抽1",
+    burnPick: "焚牌中：点一张手牌将其永久烧毁（+1 油，+2 灯火，抽 1）。再点焚牌或 Esc 取消。",
+    burnUsed: "本场战斗已焚过牌。",
+    burnTooFew: "牌组太薄，不能焚牌（总牌 ≤5）。",
+    burnCancel: "已取消焚牌。",
     sceneBossLog: "噬月巨口正在吞吸海水——「吞噬光明」下回合落下。格挡，或者现在就终结它。",
     notOil: "灯油不足，无法打出{name}（需要 {cost} 点）。",
     readyLog: "<b>{name}</b> 已就绪——点一个敌人发动攻击",
@@ -321,6 +358,12 @@ const STRINGS = {
         灯火在回合结束时衰减 2 点；<b>微光（0-3）</b>时每回合第一张技能牌额外获得 3 点格挡，
         黑暗也会向竞技场合拢。</li>
       <li><b>手牌：</b>每回合抽 5 张，剩余的弃掉。抽牌堆空了？弃牌堆会洗回去。</li>
+      <li><b>光窗：</b>提灯从左照亮手牌——微光亮 1 张，燃明亮 3 张，炽辉全亮。
+        光域打原效，<b>暗域</b>发畸变：攻击直伤减半但施 2 盐蚀，技能 +3 格挡且灯火 -1，
+        能力费用 -1 且灯火 -2。打牌后手牌左移补位，新抽牌进最右。
+        <b>拨灯</b>（每回合 1 次，免费）把最左手牌轮转到最右。</li>
+      <li><b>焚牌：</b>每场战斗 1 次，把一张手牌投入灯中焚毁——永久移出牌组，
+        并获得 1 油、+2 灯火、抽 1 张。总牌 ≤5 时禁止焚牌。</li>
       <li><b>意图：</b>每个敌人头顶的徽章是它的下一步——交叉剑是攻击伤害，盾牌是格挡，
         箭头是增益，螺旋是减益，警告三角是下回合的蓄力重击。杀不掉的，就格挡。</li>
       <li><b>状态：</b>格挡吸收伤害且每回合消失。光印 = 受到的伤害 +50%。
@@ -345,6 +388,12 @@ const STRINGS = {
     logLightRise: "灯火升至 <b>{light}</b>（{tier}{attacks}）。",
     logLightAttacks: "，攻击 +{n}",
     logDimShelter: "微光庇护：第一张技能牌 +3 格挡。",
+    logDarkAttack: "暗面畸变：{name} 斜刺而出——直伤减半，施 2 盐蚀。",
+    logDarkBrine: "暗面盐蚀沾上{name}（+2）。",
+    logDarkSkill: "暗面畸变：{name} 凝厚幽暗——+3 格挡，灯火 -1。",
+    logDarkPower: "暗面畸变：{name} 以暗为食——灯火降至 {light}。",
+    logDial: "你拨动提灯——最左的牌漂向暗端。",
+    logBurn: "你将<b>{name}</b>投入灯中焚毁：+1 油，+2 灯火，抽 1。牌组剩 {n} 张。",
     logMirror: "镜面光盾：+{n} 格挡。",
     logReflected: "反射之光",
     logLifesteal: "利维坦之噬",
@@ -382,8 +431,8 @@ const STRINGS = {
 // Chinese card names keep the deep-sea lantern imagery; descriptions mirror
 // the English numbers exactly. `plus` is the upgraded (+) description.
 export const CARD_ZH = {
-  lampStrike: { name: "提灯挥击", text: "造成 <b>6</b> 点伤害。", plus: "造成 <b>9</b> 点伤害。" },
-  tideGuard: { name: "潮汐守御", text: "获得 <b>5</b> 点格挡。", plus: "获得 <b>8</b> 点格挡。" },
+  lampStrike: { name: "提灯挥击", text: "造成 <b>7</b> 点伤害。", plus: "造成 <b>9</b> 点伤害。" },
+  tideGuard: { name: "潮汐守御", text: "获得 <b>6</b> 点格挡。", plus: "获得 <b>8</b> 点格挡。" },
   flare: { name: "信号焰火", text: "造成 <b>4</b> 点伤害。施加 <b>1</b> 层光印（受伤 +50%）。",
     plus: "造成 <b>6</b> 点伤害。施加 <b>2</b> 层光印。" },
   harpoon: { name: "锈蚀鱼叉", text: "造成 <b>8</b> 点伤害。", plus: "造成 <b>11</b> 点伤害。" },

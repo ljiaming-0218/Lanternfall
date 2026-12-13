@@ -8,8 +8,9 @@ import { CARD_LIBRARY, RELIC_LIBRARY, cardDef, cardDisplayName, draftChoices,
 import { enemyDisplayName, intentBadge, pickEncounter, spawnEnemy } from "./enemies.js";
 import { ROOM_TYPES, floorY, generateMap, reachableRooms, roomBlurb, roomLabel } from "./map.js";
 import { getLang, setLang, t } from "./i18n.js";
-import { cardLightGain, checkBattleEnd, healKeeper, lightBonus, lightTier,
-  newBattle, playCard, previewDamage, runEnemyTurn, startPlayerTurn } from "./battle.js";
+import { burnCard, cardLightGain, checkBattleEnd, effectiveCost, healKeeper,
+  isDarkCard, lightBonus, lightTier, litCount, newBattle, playCard,
+  previewDamage, rotateHand, runEnemyTurn, startPlayerTurn } from "./battle.js";
 import { creatureSvg, iconSvg, keeperArt } from "./art.js";
 
 const $ = (id) => document.getElementById(id);
@@ -18,7 +19,7 @@ const SCREENS = ["title", "map", "battle", "reward", "room", "end"];
 const state = {
   screen: "title", seed: 0, rng: makeRng(1), player: null, map: null,
   currentRoomId: null, visited: new Set(), battle: null, battleKind: "battle",
-  selectedCard: null, aimedUid: null, soundOn: true, shop: null,
+  selectedCard: null, aimedUid: null, soundOn: true, shop: null, burnMode: false,
   reward: null, stats: null, overlayPick: null,
   roomRender: null, roomData: null, endWon: false, overlayKind: null,
 };
@@ -52,7 +53,7 @@ function newRun(seed) {
   state.seed = seed;
   state.rng = makeRng(seed);
   state.player = {
-    hp: 60, maxHp: 60, gold: 99, baseEnergy: 3,
+    hp: 64, maxHp: 64, gold: 99, baseEnergy: 3,
     deck: starterDeck(), relics: [],
   };
   state.map = generateMap(state.rng);
@@ -160,11 +161,13 @@ function startBattle(kind, floor) {
   for (const e of enemies) e.strength += kind === "elite" ? 1 : floor >= 6 ? 1 : 0;
   state.battle = newBattle(state.player, enemies, state.rng);
   state.selectedCard = null;
+  state.burnMode = false;
   const events = [];
   startPlayerTurn(state.player, state.battle, events);
   state.battleFloor = floor;
   $("battle-banner").textContent = battleBannerText();
-  setLog(t(kind === "boss" ? "bossHint" : "battleHint"));
+  // Guide line: first battle, first turn only; hidden after first card played.
+  setLog(state.stats.battlesWon === 0 && kind === "battle" ? t("battleHint") : "");
   showScreen("battle");
   renderBattle();
 }
@@ -235,15 +238,38 @@ function renderBattle() {
   renderLight(b);
   $("btn-endturn").disabled = b.busy || b.over;
 
+  // Light Window: lit cards from the left, dark cards past the boundary.
   const hand = $("hand");
   hand.innerHTML = "";
+  hand.classList.toggle("burn-mode", state.burnMode);
   const n = b.hand.length;
+  const lit = litCount(b.light, n);
+  $("zone-status").textContent = n === 0 ? ""
+    : lit >= n ? `◆ ${t("zoneAllLit")} (${n})`
+    : `◆ ${t("zoneLit")} ${lit} · ${t("zoneDark")} ${n - lit}`;
+  const dialBtn = $("btn-dial");
+  dialBtn.disabled = b.busy || b.over || b.dialUsed || n < 2;
+  dialBtn.title = b.dialUsed ? t("dialUsed") : t("dialLampSub");
+  const burnBtn = $("btn-burn");
+  burnBtn.disabled = b.busy || b.over || b.burnUsed || p.deck.length <= 5;
+  burnBtn.classList.toggle("burn-active", state.burnMode);
+  burnBtn.title = b.burnUsed ? t("burnUsed")
+    : p.deck.length <= 5 ? t("burnTooFew") : t("burnCardSub");
   b.hand.forEach((card, i) => {
-    const el = cardElement(card, { keyIndex: i + 1 });
+    if (i === lit && lit > 0 && lit < n) {
+      const boundary = document.createElement("div");
+      boundary.className = "light-boundary";
+      boundary.setAttribute("aria-hidden", "true"); // no floating zone labels (v3 seal)
+      hand.appendChild(boundary);
+    }
+    const dark = i >= lit;
+    const el = cardElement(card, { keyIndex: i + 1, dark, battle: b });
+    el.classList.add(dark ? "dark-card" : "lit-card");
+    if (state.burnMode) el.classList.add("burn-target");
     const tilt = (i - (n - 1) / 2) * 1.5;
     el.style.transform = `rotate(${tilt}deg) translateY(${Math.abs(i - (n - 1) / 2) * 1.4}px)`;
     el.style.zIndex = String(10 + i);
-    if (cardDef(card).cost > b.energy) el.classList.add("unaffordable");
+    if (!state.burnMode && effectiveCost(b, card) > b.energy) el.classList.add("unaffordable");
     if (state.selectedCard === card) el.classList.add("selected");
     el.addEventListener("click", () => clickHandCard(card));
     hand.appendChild(el);
@@ -264,27 +290,93 @@ function renderLight(b) {
   $("arena-vignette").style.opacity = String(Math.max(0.08, 0.92 - b.light * 0.095));
 }
 
-function cardElement(card, { keyIndex = null } = {}) {
+/** Dark-face card text: the printed damage number is rewritten halved. */
+function darkCardText(card, d) {
+  let text = d.displayText;
+  if (d.type === "attack" && d.dmg) {
+    text = text.replace(/<b>(\d+)<\/b>/, (m, num) =>
+      `<s class="dark-orig">${num}</s> <b class="dark-num">${Math.max(1, Math.floor(Number(num) / 2))}</b>`);
+  }
+  return text;
+}
+
+function cardElement(card, { keyIndex = null, dark = false, battle = null } = {}) {
   const d = cardDef(card);
   const el = document.createElement("div");
   el.className = `card ${d.type} card-${card.id} ${d.rarity === "rare" ? "rare" : ""} ${card.up ? "upgraded" : ""}`;
+  const effCost = battle ? effectiveCost(battle, card) : d.cost;
+  const costHtml = dark && effCost < d.cost
+    ? `<s class="dark-orig">${d.cost}</s>${effCost}` : `${effCost}`;
+  const darkTag = dark
+    ? `<span class="dark-tag">${t(d.type === "attack" ? "darkTagAttack"
+        : d.type === "skill" ? "darkTagSkill" : "darkTagPower")}</span>` : "";
   el.innerHTML = `
-    <div class="card-cost" title="${t("oilCost")}">${d.cost}</div>
+    <div class="card-cost" title="${t("oilCost")}">${costHtml}</div>
     ${keyIndex ? `<kbd class="card-key">${keyIndex}</kbd>` : ""}
     <div class="card-name">${cardDisplayName(card)}</div>
     <div class="card-art">${iconSvg(d.icon, "icon card-icon")}</div>
     <div class="card-type">${t("type" + d.type[0].toUpperCase() + d.type.slice(1))} · ${t("rarity" + d.rarity[0].toUpperCase() + d.rarity.slice(1))}</div>
-    <div class="card-text">${d.displayText}</div>
-    ${cardLightGain(card) ? `<div class="light-tag">${t("lightTag", { n: cardLightGain(card) })}</div>` : ""}
-    ${d.exhaust ? `<div class="exhaust-tag">${t("exhaustTag")}</div>` : ""}`;
+    <div class="card-text">${dark ? darkCardText(card, d) : d.displayText}</div>
+    <div class="card-foot">${darkTag}${cardLightGain(card) ? `<span class="light-tag">${t("lightTag", { n: cardLightGain(card) })}</span>` : ""}${d.exhaust ? `<span class="exhaust-tag">${t("exhaustTag")}</span>` : ""}</div>`;
   return el;
+}
+
+/** Dial the lamp: rotate the leftmost hand card to the right end (1/turn). */
+function doDial() {
+  const b = state.battle;
+  if (!b || b.busy || b.over || state.screen !== "battle") return;
+  if (b.hand.length < 2) { toast(t("dialNeedCards")); return; }
+  if (b.dialUsed) { toast(t("dialUsed")); return; }
+  const events = [];
+  if (rotateHand(b, events)) {
+    state.selectedCard = null;
+    state.aimedUid = null;
+    blip(880, 0.09, "triangle");
+    presentEvents(events);
+    renderBattle();
+  }
+}
+
+/** Enter/leave burn-pick mode (also triggered by tapping the Keeper's lamp). */
+function toggleBurnMode() {
+  const b = state.battle;
+  if (!b || b.busy || b.over || state.screen !== "battle") return;
+  if (state.burnMode) {
+    state.burnMode = false;
+    setLog("");
+    renderBattle();
+    return;
+  }
+  if (b.burnUsed) { toast(t("burnUsed")); return; }
+  if (state.player.deck.length <= 5) { toast(t("burnTooFew")); return; }
+  state.burnMode = true;
+  state.selectedCard = null;
+  state.aimedUid = null;
+  setLog(t("burnPick"));
+  blip(520, 0.1, "triangle");
+  renderBattle();
+}
+
+function doBurn(card) {
+  const b = state.battle;
+  const events = [];
+  state.burnMode = false;
+  if (burnCard(state.player, b, card, events)) {
+    blip(220, 0.18, "sawtooth", 0.04);
+    setTimeout(() => blip(990, 0.12, "triangle"), 90);
+    presentEvents(events);
+  }
+  renderBattle();
+  afterBattleAction();
 }
 
 function clickHandCard(card) {
   const b = state.battle;
   if (!b || b.busy || b.over) return;
+  if (state.burnMode) { doBurn(card); return; }
   const d = cardDef(card);
-  if (d.cost > b.energy) { toast(t("notOil", { name: cardDisplayName(card), cost: d.cost })); blip(180, 0.12, "square", 0.03); return; }
+  const cost = effectiveCost(b, card);
+  if (cost > b.energy) { toast(t("notOil", { name: cardDisplayName(card), cost })); blip(180, 0.12, "square", 0.03); return; }
   if (needsTarget(card)) {
     if (state.selectedCard === card) { state.selectedCard = null; state.aimedUid = null; }
     else {
@@ -293,7 +385,7 @@ function clickHandCard(card) {
       state.aimedUid = first ? first.uid : null;
       const aimed = b.enemies.find((e) => e.uid === state.aimedUid);
       setLog(t("readyLog", { name: cardDisplayName(card) }) +
-        (d.dmg && aimed ? t("readyDmg", { dmg: previewDamage(state.player, b, card, aimed) }) : "。".replace("。", getLang() === "zh" ? "。" : ".")));
+        (d.dmg && aimed ? t("readyDmg", { dmg: previewDamage(state.player, b, card, aimed, false, isDarkCard(b, card)) }) : "。".replace("。", getLang() === "zh" ? "。" : ".")));
       sfx.play();
     }
     renderBattle();
@@ -312,6 +404,7 @@ function playSelectedOn(enemy, cardOverride = null) {
   state.selectedCard = null;
   state.aimedUid = null;
   if (!ok) { renderBattle(); return; }
+  setLog(""); // first card played: guide line hides for good
   sfx.play();
   presentEvents(events);
   renderBattle();
@@ -322,6 +415,7 @@ function endTurn() {
   const b = state.battle;
   if (!b || b.busy || b.over || state.screen !== "battle") return;
   state.selectedCard = null;
+  state.burnMode = false;
   b.busy = true;
   renderBattle();
   const events = [];
@@ -351,7 +445,7 @@ function afterBattleAction() {
 /** Floating numbers + shakes + the latest log line, from battle events. */
 function presentEvents(events) {
   // The centre line is a turn-1 hint only; combat speaks through floaters.
-  const major = events.filter((e) => ["death", "victory", "defeat"].includes(e.kind));
+  const major = events.filter((e) => ["death", "victory", "defeat", "burn"].includes(e.kind));
   if (major.length) setLog(major[major.length - 1].text);
   else if (state.battle && state.battle.turn > 1) setLog("");
   events.forEach((event, i) => {
@@ -391,8 +485,9 @@ function floatNumber(event) {
   const el = document.createElement("div");
   el.className = "floater " + (event.bonus ? "bonus"
     : event.kind === "hurt" ? "hurt" : event.kind === "heal" ? "heal"
-    : event.kind === "block" ? "block" : event.kind === "light" ? "light" : "");
-  el.textContent = event.kind === "light" ? t("floaterLight", { n: event.amount })
+    : event.kind === "block" ? "block"
+    : event.kind === "light" || event.kind === "burn" ? "light" : "");
+  el.textContent = event.kind === "light" || event.kind === "burn" ? t("floaterLight", { n: event.amount })
     : (event.kind === "heal" || event.kind === "block" ? "+" : "-") + event.amount
       + (event.bonus ? ` (+${event.bonus})` : "");
   el.style.left = `${rect.left + rect.width / 2 + (Math.random() * 50 - 25)}px`;
@@ -722,6 +817,7 @@ document.addEventListener("keydown", (event) => {
   const overlayOpen = !$("overlay").classList.contains("hidden");
   if (event.key === "Escape") {
     if (overlayOpen) closeOverlay();
+    else if (state.burnMode) { state.burnMode = false; setLog(""); renderBattle(); }
     else if (state.selectedCard) { state.selectedCard = null; state.aimedUid = null; renderBattle(); }
     return;
   }
@@ -735,6 +831,8 @@ document.addEventListener("keydown", (event) => {
   }
   if (state.screen !== "battle") return;
   if (event.key === " " || key === "e") { event.preventDefault(); endTurn(); return; }
+  if (key === "r") { doDial(); return; }
+  if (key === "b") { toggleBurnMode(); return; }
   if (event.key === "ArrowLeft") { aimStep(-1); return; }
   if (event.key === "ArrowRight") { aimStep(1); return; }
   if (event.key === "Enter" && state.selectedCard) {
@@ -835,8 +933,11 @@ function setupScene(scene) {
   b.hand = [makeCard("focusBeam"), makeCard("igniteMark"), makeCard("shadowRiposte"),
     makeCard("boilBrine"), makeCard("coronaFall")];
   b.block = 8; b.radiance = 1; b.energy = 3; b.turn = 3;
-  b.light = 6;
-  setLog("");
+  b.light = 6; // LIT: 3 lit / 2 dark — the Light Window showcase
+  if (scene === "dim") b.light = 2; // DIM: only the leftmost card is lit
+  if (scene === "burn") { state.burnMode = true; setLog(t("burnPick")); }
+  else if (scene === "window" || scene === "dim") setLog(t("windowHint"));
+  else setLog("");
   renderBattle();
   if (scene === "deck") openDeckOverlay();
 }
@@ -845,6 +946,9 @@ function setupScene(scene) {
 $("btn-start").addEventListener("click", startFromTitle);
 $("btn-again").addEventListener("click", startFromTitle);
 $("btn-endturn").addEventListener("click", endTurn);
+$("btn-dial").addEventListener("click", doDial);
+$("btn-burn").addEventListener("click", toggleBurnMode);
+$("keeper-art").addEventListener("click", toggleBurnMode);
 $("btn-skip-reward").addEventListener("click", () => renderMap());
 $("btn-deck").addEventListener("click", () => openDeckOverlay());
 $("btn-map").addEventListener("click", () => {
@@ -910,6 +1014,11 @@ function applyStaticI18n() {
   $("energy-orb").title = t("oilTitle");
   $("oil-label").textContent = t("oil");
   $("endturn-label").textContent = t("endTurn");
+  $("dial-label").textContent = t("dialLamp");
+  $("dial-sub").textContent = t("dialLampSub");
+  $("burn-label").textContent = t("burnCard");
+  $("burn-sub").textContent = t("burnCardSub");
+  $("keeper-art").title = `${t("burnCard")} — ${t("burnCardSub")}`;
   $("btn-close-overlay").innerHTML = `${t("close")} <kbd>Esc</kbd>`;
   $("rotate-hint-text").textContent = t("rotateHint");
   $("btn-rotate-dismiss").textContent = t("rotateDismiss");
@@ -930,9 +1039,11 @@ function rerenderCurrent() {
   if (state.screen === "map") renderMap();
   else if (state.screen === "battle" && state.battle) {
     $("battle-banner").textContent = battleBannerText();
-    if (state.battle.turn <= 1 && !state.battle.over) {
-      setLog(t(state.battleKind === "boss" ? "bossHint" : "battleHint"));
+    if (state.battle.turn <= 1 && !state.battle.over && state.battle.cardsPlayed === 0
+        && state.stats.battlesWon === 0 && state.battleKind === "battle") {
+      setLog(t("battleHint"));
     }
+    if (state.burnMode) setLog(t("burnPick"));
     renderBattle();
   } else if (state.screen === "reward" && state.reward) renderReward();
   else if (state.screen === "room" && state.roomRender) state.roomRender();
