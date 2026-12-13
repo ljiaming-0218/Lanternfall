@@ -23,7 +23,7 @@ const state = {
   selectedCard: null, aimedUid: null, soundOn: true, shop: null, burnMode: false,
   reward: null, stats: null, overlayPick: null,
   roomRender: null, roomData: null, endWon: false, overlayKind: null,
-  deep: 0, deepPick: 0, tutorial: false, battleFloor: 0, harvested: null,
+  deep: 0, deepPick: 0, tutorial: false, battleFloor: 0, harvested: null, touchPreviewUid: null,
 };
 
 /* ------------------------------------------------------- meta + save (P0) */
@@ -147,9 +147,9 @@ function newRun(seed, deep = 0) {
   state.seed = seed;
   state.deep = deep;
   state.rng = makeRng(seed);
-  const hp = deep >= 5 ? 56 : 64;
+  const hp = deep >= 5 ? 58 : 64;
   state.player = {
-    hp, maxHp: hp, gold: 99, baseEnergy: 3,
+    hp, maxHp: hp, gold: 99, baseEnergy: 3, maxLightBonus: 0,
     deck: starterDeck(), relics: [],
   };
   state.map = generateMap(state.rng);
@@ -263,11 +263,12 @@ function startBattle(kind, floor) {
   const enemies = ids.map((id) => spawnEnemy(id, state.rng, scale));
   for (const e of enemies) {
     e.strength += kind === "elite" ? 1 : floor >= 6 ? 1 : 0;
-    // Deep dive scaling (cumulative): 1:+15% HP, 2:+12% dmg, 5:boss +25% HP.
-    const hpMult = kind === "boss" ? (state.deep >= 5 ? 1.25 : 1)
-      : (state.deep >= 1 ? 1.15 : 1);
+    // Deep dive scaling (cumulative): 1:+10% HP (boss excluded),
+    // 2:+10% dmg (floor), 5:boss +18% HP.
+    const hpMult = kind === "boss" ? (state.deep >= 5 ? 1.18 : 1)
+      : (state.deep >= 1 ? 1.10 : 1);
     if (hpMult !== 1) { e.maxHp = Math.round(e.maxHp * hpMult); e.hp = e.maxHp; }
-    if (state.deep >= 2) e.dmgMult = 1.12;
+    if (state.deep >= 2) e.dmgMult = 1.10;
   }
   state.battle = newBattle(state.player, enemies, state.rng, { deep: state.deep });
   state.selectedCard = null;
@@ -359,7 +360,7 @@ function renderBattle() {
   const zone = $("enemy-zone");
   zone.innerHTML = "";
   for (const enemy of b.enemies) {
-    const badge = intentBadge(enemy);
+    const badge = intentBadge(enemy, b.light);
     const el = document.createElement("div");
     el.className = "enemy" + (enemy.boss ? " boss-enemy" : "") + (enemy.hp <= 0 ? " dead" : "");
     el.dataset.uid = enemy.uid;
@@ -412,6 +413,7 @@ function renderBattle() {
   burnBtn.classList.toggle("burn-active", state.burnMode);
   burnBtn.title = b.burnUsed ? t("burnUsed")
     : p.deck.length <= 5 ? t("burnTooFew") : t("burnCardSub");
+  let tutArrowUsed = false;
   b.hand.forEach((card, i) => {
     if (i === lit && lit > 0 && lit < n) {
       const boundary = document.createElement("div");
@@ -424,16 +426,20 @@ function renderBattle() {
     el.dataset.uid = card.uid;
     el.classList.add(dark ? "dark-card" : "lit-card");
     const step = tutorialStep();
-    if (step === 0 && dark) el.classList.add("tut-arrow");
-    if (step === 1 && i === 0) el.classList.add("tut-arrow");
-    if (step === 2 && !dark && card.id === "lampStrike") el.classList.add("tut-arrow");
+    // Single arrow only: step 1 points at the 4th card (first dark card).
+    const tutTarget = (step === 0 && i === 3) || (step === 1 && i === 0)
+      || (step === 2 && !dark && card.id === "lampStrike");
+    if (tutTarget && !tutArrowUsed) { el.classList.add("tut-arrow"); tutArrowUsed = true; }
     if (state.burnMode) el.classList.add("burn-target");
     const tilt = (i - (n - 1) / 2) * 1.5;
     el.style.transform = `rotate(${tilt}deg) translateY(${Math.abs(i - (n - 1) / 2) * 1.4}px)`;
     el.style.zIndex = String(10 + i);
     if (!state.burnMode && effectiveCost(b, card) > b.energy) el.classList.add("unaffordable");
     if (state.selectedCard === card) el.classList.add("selected");
-    el.addEventListener("click", () => clickHandCard(card));
+    if (state.touchPreviewUid === card.uid) el.classList.add("touch-preview");
+    el.addEventListener("pointerdown", (ev) => { state.lastPointerType = ev.pointerType; });
+    el.addEventListener("touchstart", () => { state.lastPointerType = "touch"; }, { passive: true });
+    el.addEventListener("click", (ev) => clickHandCard(card, ev));
     // Cross-boundary preview: hover / touch highlights neighbours that
     // would cross the light boundary if this card were played.
     el.addEventListener("mouseenter", () => showCrossPreview(card));
@@ -452,8 +458,8 @@ function crossingUids(card) {
   if (idx < 0) return [];
   const d = cardDef(card);
   const dark = idx >= litCount(b.light, Infinity, b.relics);
-  let light = Math.min(10, b.light + cardLightGain(card));
-  if (d.lightDelta) light = Math.max(0, Math.min(10, light + d.lightDelta));
+  let light = Math.min(b.maxLight || 10, b.light + cardLightGain(card));
+  if (d.lightDelta) light = Math.max(0, Math.min(b.maxLight || 10, light + d.lightDelta));
   if (d.coronaPer || d.blackoutPer) light = 0;
   if (dark && d.type === "skill") light = Math.max(0, light - 1);
   if (dark && d.type === "power") light = Math.max(0, light - 2);
@@ -487,21 +493,33 @@ function renderLight(b) {
   setLightTier(lightTier(b.light));
   const fill = $("light-fill");
   if (!fill) return;
-  fill.style.width = `${b.light * 10}%`;
+  fill.style.width = `${(100 * b.light) / (b.maxLight || 10)}%`;
   const tier = lightTier(b.light);
   $("light-bar").dataset.tier = tier.toLowerCase();
-  $("light-tier").textContent = `${t("tier" + tier)} ${b.light}/10`;
+  $("light-tier").textContent = `${t("tier" + tier)} ${b.light}/${b.maxLight || 10}`;
   const bonus = lightBonus(b.light);
   $("light-bonus").textContent = bonus ? t("lightAttacks", { n: bonus }) : t("lightKindle");
   $("arena-vignette").style.opacity = String(Math.max(0.08, 0.92 - b.light * 0.095));
 }
 
-/** Dark-face card text: the printed damage number is rewritten halved. */
-function darkCardText(card, d) {
+/** Dark-face card text: printed damage rewritten halved, INCLUDING the
+ *  current light bonus (LIT +1 / BLAZING +2, after this card kindles) so the
+ *  number matches previewDamage exactly. E.g. Lamp Strike 7 at LIT: 7+1 -> 4. */
+function darkCardText(card, d, battle = null) {
   let text = d.displayText;
-  if (d.type === "attack" && d.dmg && !(state.player && state.player.relics.includes("phosphorLamp"))) {
-    text = text.replace(/<b>(\d+)<\/b>/, (m, num) =>
-      `<s class="dark-orig">${num}</s> <b class="dark-num">${Math.max(1, Math.floor(Number(num) / 2))}</b>`);
+  if (d.type === "attack" && d.dmg && !d.coronaPer && !d.riposte && !(state.player && state.player.relics.includes("phosphorLamp"))) {
+    const b = battle || state.battle;
+    let bonus = 0;
+    if (b) {
+      const litLight = Math.min(b.maxLight || 10, b.light + cardLightGain(card));
+      bonus = lightBonus(litLight) + (b.radiance || 0)
+        + (state.player && state.player.relics.includes("sharkTooth") ? 1 : 0);
+    }
+    text = text.replace(/<b>(\d+)<\/b>/, (m, num) => {
+      const total = Number(num) + bonus;
+      const shown = bonus > 0 ? `${num}+${bonus}` : `${num}`;
+      return `<s class="dark-orig">${shown}</s> <b class="dark-num">${Math.max(1, Math.floor(total / 2))}</b>`;
+    });
   }
   return text;
 }
@@ -522,7 +540,7 @@ function cardElement(card, { keyIndex = null, dark = false, battle = null } = {}
     <div class="card-name">${cardDisplayName(card)}</div>
     <div class="card-art">${iconSvg(d.icon, "icon card-icon")}</div>
     <div class="card-type">${t("type" + d.type[0].toUpperCase() + d.type.slice(1))} · ${t("rarity" + d.rarity[0].toUpperCase() + d.rarity.slice(1))}</div>
-    <div class="card-text">${dark ? darkCardText(card, d) : d.displayText}</div>
+    <div class="card-text">${dark ? darkCardText(card, d, battle) : d.displayText}</div>
     <div class="card-foot">${darkTag}${cardLightGain(card) ? `<span class="light-tag">${t("lightTag", { n: cardLightGain(card) })}</span>` : ""}${d.exhaust ? `<span class="exhaust-tag">${t("exhaustTag")}</span>` : ""}</div>`;
   return el;
 }
@@ -577,10 +595,26 @@ function doBurn(card) {
   afterBattleAction();
 }
 
-function clickHandCard(card) {
+function clickHandCard(card, ev = null) {
   const b = state.battle;
   if (!b || b.busy || b.over) return;
-  if (state.burnMode) { doBurn(card); return; }
+  if (state.burnMode) { state.touchPreviewUid = null; doBurn(card); return; }
+  // Mobile two-step tap: first tap enlarges the card to read it (+ cross
+  // preview), second tap on the same card plays / selects it. Desktop
+  // (fine pointer / keyboard, ev null) keeps one-click play.
+  const coarse = (window.matchMedia && window.matchMedia("(hover: none)").matches)
+    || (ev && ev.pointerType === "touch") || state.lastPointerType === "touch"
+    || window.innerWidth <= 900; // phone-size viewport (incl. landscape)
+  if (coarse && ev && state.touchPreviewUid !== card.uid) {
+    state.touchPreviewUid = card.uid;
+    showCrossPreview(card);
+    setLog(t("touchPreviewHint"));
+    sfx.select();
+    renderBattle();
+    showCrossPreview(card);
+    return;
+  }
+  state.touchPreviewUid = null;
   const d = cardDef(card);
   const cost = effectiveCost(b, card);
   if (cost > b.energy) { toast(t("notOil", { name: cardDisplayName(card), cost })); sfx.error(); return; }
@@ -624,6 +658,7 @@ function endTurn() {
   if (!b || b.busy || b.over || state.screen !== "battle") return;
   state.selectedCard = null;
   state.burnMode = false;
+  state.touchPreviewUid = null;
   b.busy = true;
   renderBattle();
   const events = [];
@@ -815,7 +850,7 @@ function leaveRoomButton(label = t("climbOn")) {
 function renderRest() {
   state.roomRender = renderRest;
   const p = state.player;
-  const heal = Math.floor(p.maxHp * (state.deep >= 4 ? 0.22 : 0.3));
+  const heal = Math.floor(p.maxHp * (state.deep >= 4 ? 0.25 : 0.3));
   roomShell(t("restTitle"), "lantern",
     t("restText", { hp: p.hp, maxHp: p.maxHp, n: p.deck.length }));
   roomOption("rest", t("restHeal", { n: heal }), t("restHealSub"),
@@ -835,7 +870,7 @@ function renderRest() {
   leaveRoomButton(t("skipRest"));
 }
 
-const shopPrice = (base) => Math.round(base * (state.deep >= 4 ? 1.2 : 1));
+const shopPrice = (base) => Math.round(base * (state.deep >= 4 ? 1.15 : 1));
 function rollShopStock() {
   const priceOf = (card) => shopPrice({ common: 45, uncommon: 70, rare: 115 }[CARD_LIBRARY[card.id].rarity] || 60);
   return {
@@ -935,31 +970,63 @@ function renderTreasure() {
   });
 }
 
+/** Six cost events (? rooms): every reward has a price. One is rolled per
+ *  mystery room and stored in roomData so saves/language switches keep it. */
+const COST_EVENTS = [
+  { key: "Blood", icon: "heart",
+    can: (p) => p.hp > 12,
+    apply: (p) => { p.hp -= 12; const id = randomUnownedRelic();
+      if (id) grantRelic(id); else p.gold += 90; } },
+  { key: "Wick", icon: "lantern",
+    can: (p) => p.deck.length > 5,
+    apply: null }, // card picker handled in renderMystery
+  { key: "Vault", icon: "chest",
+    can: (p) => p.maxHp > 20,
+    apply: (p) => { p.maxHp -= 6; p.hp = Math.min(p.hp, p.maxHp);
+      p.gold += 150; state.stats.goldEarned += 150; } },
+  { key: "Mirror", icon: "orb",
+    can: (p) => p.hp > 10 && p.deck.some((c) => !c.up),
+    apply: (p) => { p.hp -= 10;
+      const pool = p.deck.filter((c) => !c.up);
+      for (let i = 0; i < 2 && pool.length; i++)
+        pool.splice(Math.floor(state.rng() * pool.length), 1)[0].up = true; } },
+  { key: "Brine", icon: "wave",
+    can: () => true,
+    apply: (p) => { p.deck.push(makeCard("drownedJunk"));
+      const rare = draftChoices(state.rng, 1, true)[0];
+      p.deck.push(rare); state.stats.cardsDrafted++;
+      const events = []; healKeeper(p, 10, events, t("evBrineTitle")); } },
+  { key: "Tithe", icon: "shell",
+    can: (p) => p.gold >= 50,
+    apply: (p) => { p.gold -= 50; p.maxHp += 8;
+      const events = []; healKeeper(p, 8, events, t("evTitheTitle")); } },
+];
+
 function renderMystery() {
   state.roomRender = renderMystery;
   const p = state.player;
-  if (!state.roomData) state.roomData = { roll: state.rng() };
-  const roll = state.roomData.roll;
-  roomShell(t("mysteryTitle"), "orb", t("mysteryText"));
-  roomOption("pray", t("pray"), t("praySub"), () => {
-    const events = [];
-    healKeeper(p, 12, events, t("srcShrine"));
-    toast(t("shrineToast", { hp: p.hp, maxHp: p.maxHp }));
-    renderMap();
-  });
-  roomOption("dice", t("smash"), t("smashSub"), () => {
-    if (roll < 0.6) {
-      const rare = draftChoices(state.rng, 1, true)[0];
-      p.deck.push(rare);
-      state.stats.cardsDrafted++;
-      toast(t("smashWin", { name: cardDisplayName(rare) }));
-    } else {
-      p.hp = Math.max(1, p.hp - 9);
-      toast(t("smashLose"));
-      sfx.hit();
+  if (!state.roomData || state.roomData.event === undefined)
+    state.roomData = { ...(state.roomData || {}),
+      event: Math.floor(state.rng() * COST_EVENTS.length) };
+  const ev = COST_EVENTS[state.roomData.event % COST_EVENTS.length];
+  roomShell(t("ev" + ev.key + "Title"), ev.icon, t("ev" + ev.key + "Text"));
+  roomOption(ev.icon, t("ev" + ev.key + "Opt"), t("ev" + ev.key + "Sub"), () => {
+    if (ev.key === "Wick") {
+      openDeckOverlay(t("chooseRemove"), (card) => {
+        p.deck.splice(p.deck.indexOf(card), 1);
+        p.maxLightBonus = (p.maxLightBonus || 0) + 2;
+        toast(t("evDoneToast"));
+        closeOverlay();
+        renderMap();
+      });
+      return;
     }
+    ev.apply(p);
+    sfx.coin();
+    toast(t("evDoneToast"));
+    updateHud();
     renderMap();
-  });
+  }, !ev.can(p));
   roomOption("walk", t("walkAway"), t("walkSub"), () => renderMap());
 }
 
@@ -1164,6 +1231,15 @@ function setupScene(scene) {
     startBattle("battle", 0);
     return;
   }
+  if (scene === "event") {
+    newRun(20261213);
+    const evIdx = Number(new URLSearchParams(window.location.search).get("ev") || 0);
+    state.currentRoomId = state.map.floors[2][0].id;
+    state.visited.add(state.currentRoomId);
+    state.roomData = { event: evIdx };
+    renderMystery();
+    return;
+  }
   if (scene === "fallen") {
     newRun(20261213);
     const p2 = state.player;
@@ -1180,7 +1256,7 @@ function setupScene(scene) {
       b2.enemies = [fallen];
     }
     b2.enemies[0].hp = 121;
-    b2.enemies[0].intent = { kind: "attack", value: 14, lightDrain: 3, label: "Light-crushing blow" };
+    b2.enemies[0].intent = { kind: "attack", value: 12, dimValue: 15, lightDrain: 2, label: "Light-crushing blow" };
     b2.hand = [makeCard("focusBeam"), makeCard("tideGuard", true), makeCard("lampStrike"),
       makeCard("shadowRiposte"), makeCard("coronaFall")];
     b2.block = 9; b2.energy = 3; b2.light = 6;

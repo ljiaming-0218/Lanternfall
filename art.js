@@ -218,9 +218,6 @@ const CREATURES = {
   maw: `<ellipse cx="100" cy="198" rx="80" ry="10" fill="rgba(0,0,0,.6)"/>
     <path d="M100 14 Q170 28 178 104 Q182 174 100 186 Q18 174 22 104 Q30 28 100 14Z" fill="url(#mawBody)"/>
     <path d="M22 104 Q30 28 100 14 Q170 28 178 104" fill="none" stroke="rgba(192,132,252,.45)" stroke-width="2.6"/>
-    <ellipse cx="100" cy="124" rx="59" ry="43" fill="#030208"/>
-    <path d="M47 103 l9 25 l10-21 l10 25 l10-21 l10 25 l10-21 l10 25 l10-21 l9 23" stroke="#dfe9ec" stroke-width="5.4" fill="none" stroke-linejoin="round"/>
-    <path d="M57 150 l8-19 l9 17 l9-19 l9 17 l9-19 l9 17 l9-19 l8 17" stroke="#b9c9ce" stroke-width="4.6" fill="none" stroke-linejoin="round"/>
     <circle cx="61" cy="65" r="14" fill="rgba(255,230,140,.18)"/><circle cx="139" cy="65" r="14" fill="rgba(255,230,140,.18)"/>
     <circle cx="61" cy="65" r="5.4" fill="#ffe68c"/><circle cx="139" cy="65" r="5.4" fill="#ffe68c"/>
     <path d="M42 46 Q61 35 80 46 M120 46 Q139 35 158 46" stroke="#030208" stroke-width="6" fill="none" stroke-linecap="round"/>
@@ -237,7 +234,6 @@ const CREATURES = {
     <ellipse cx="101" cy="56" rx="24" ry="29" fill="#01040a"/>
     <path d="M76 52 Q80 24 101 22 Q122 24 126 52 Q114 38 101 38 Q88 38 76 52Z" fill="#12102a"/>
     <circle cx="92" cy="57" r="3" fill="#c084fc"/><circle cx="111" cy="57" r="3" fill="#c084fc"/>
-    <path d="M88 76 Q101 70 114 76" stroke="#3b2a5e" stroke-width="3" fill="none"/>
     <path d="M70 198 L78 104 Q101 92 124 104 L132 198 Q101 206 70 198Z" fill="#070a18" opacity=".9"/>
     <path d="M124 112 Q150 118 154 138" stroke="#0d1026" stroke-width="13" fill="none" stroke-linecap="round"/>
     <g opacity=".85"><path d="M146 136 Q154 124 162 136" stroke="#1c1408" stroke-width="3.4" fill="none"/>

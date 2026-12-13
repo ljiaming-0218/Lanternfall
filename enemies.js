@@ -64,7 +64,7 @@ export const ENEMY_LIBRARY = {
       { kind: "attack", value: 6, hits: 3, label: "Choir of teeth" },
       { kind: "heal", value: 10, label: "Drinks the tide" },
     ] },
-  maw: { name: "The Maw That Swallowed the Moon", hp: [185, 185], art: "maw", tier: 4, boss: true,
+  maw: { name: "The Maw That Swallowed the Moon", hp: [165, 165], art: "maw", tier: 4, boss: true,
     moves: [
       { kind: "attack", value: 15, label: "Moonbite" },
       { kind: "attack", value: 7, hits: 3, label: "Thousand teeth" },
@@ -72,10 +72,10 @@ export const ENEMY_LIBRARY = {
       { kind: "debuff", weak: 2, vulnerable: 1, label: "Eclipse gaze" },
       { kind: "attack", value: 22, label: "SWALLOW THE LIGHT", charge: true },
     ] },
-  fallenKeeper: { name: "The Fallen Keeper", hp: [185, 185], art: "fallenKeeper", tier: 4, boss: true,
+  fallenKeeper: { name: "The Fallen Keeper", hp: [165, 165], art: "fallenKeeper", tier: 4, boss: true,
     moves: [
-      { kind: "attack", value: 14, lightDrain: 3, label: "Light-crushing blow" },
-      { kind: "guard", value: 12, junk: 1, label: "Dark-fog seal" },
+      { kind: "attack", value: 12, dimValue: 15, lightDrain: 2, label: "Light-crushing blow" },
+      { kind: "guard", value: 10, junk: 1, label: "Dark-fog seal" },
       { kind: "attack", value: 6, hits: 3, label: "Lamp-shattering flurry" },
       { kind: "attack", value: 12, label: "Drowned lantern swing" },
     ] },
@@ -135,22 +135,24 @@ export function rollIntent(enemy, rng) {
 }
 
 /** The damage one hit of an intent will deal right now (strength/weak applied). */
-export function intentHitDamage(enemy) {
+export function intentHitDamage(enemy, light = null) {
   const m = enemy.intent;
   if (!m || m.kind !== "attack") return 0;
-  let dmg = Math.round((m.value + enemy.strength) * (enemy.dmgMult || 1));
+  const base = (m.dimValue && light !== null && light <= 3) ? m.dimValue : m.value;
+  // Deep-2 +10% damage rounds DOWN (floor), per balance pass.
+  let dmg = Math.floor((base + enemy.strength) * (enemy.dmgMult || 1));
   if (enemy.weak > 0) dmg = Math.floor(dmg * 0.75);
   return Math.max(0, dmg);
 }
 
 /** Short badge text + icon shown above the enemy's head. */
-export function intentBadge(enemy) {
+export function intentBadge(enemy, light = null) {
   const m = enemy.intent;
   if (!m) return { icon: "…", text: "", cls: "" };
   switch (m.kind) {
     case "attack": {
       const hits = m.hits || 1;
-      return { icon: "swords", text: (hits > 1 ? `${intentHitDamage(enemy)}×${hits}` : `${intentHitDamage(enemy)}`)
+      return { icon: "swords", text: (hits > 1 ? `${intentHitDamage(enemy, light)}×${hits}` : `${intentHitDamage(enemy, light)}`)
           + (m.lightDrain ? ` ◆-${m.lightDrain}` : ""),
         label: moveDisplayLabel(m.label), cls: "" };
     }

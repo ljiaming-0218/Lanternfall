@@ -18,6 +18,7 @@ export function newBattle(player, enemies, rng, opts = {}) {
     ward: 0, storm: 0, weak: 0, vulnerable: 0,
     // Start light: 5 normally, Deep-3 starts at 3, Phosphor Lamp at 2.
     light: player.relics.includes("phosphorLamp") ? 2 : (opts.deep >= 3 ? 3 : 5),
+    maxLight: 10 + (player.maxLightBonus || 0),
     dimSkillUsed: false, // Lantern Light 0..10 — see lightTier/lightBonus below
     cardsPlayed: 0, deep: opts.deep || 0, relics: [...player.relics],
     // v3 core: Light Window + Burn. dialCount resets each turn, burnUsed per battle.
@@ -104,7 +105,9 @@ function checkWatch(battle, prevLight, events) {
   }
 }
 export function dialLimit(battle) {
-  return battle.relics && battle.relics.includes("brassDial") ? 2 : 1;
+  let n = battle.relics && battle.relics.includes("brassDial") ? 2 : 1;
+  if (battle.deep >= 3 && battle.turn === 1) n += 1; // Deep-3: free extra dial on turn 1
+  return n;
 }
 
 /** Dial the lamp (free, 1/turn; Brass Dial 2): leftmost hand card -> right end. */
@@ -130,7 +133,7 @@ export function rotateHand(player, battle, events) {
 /**
  * Burn a hand card (once per battle): permanently remove it from the run's
  * deck, gain 1 Oil, +2 Lantern Light, draw 1. Forbidden at 5 or fewer cards.
- * Deep-4: burning costs 3 HP. Sunken Oil Flask: heal 5.
+ * Sunken Oil Flask: heal 5.
  */
 export function burnCard(player, battle, card, events) {
   const idx = battle.hand.indexOf(card);
@@ -143,13 +146,9 @@ export function burnCard(player, battle, card, events) {
   battle.burnUsed = true;
   battle.counters.burns++;
   battle.energy += 1;
-  battle.light = Math.min(10, battle.light + 2);
+  battle.light = Math.min(battle.maxLight || 10, battle.light + 2);
   events.push({ kind: "burn", who: "keeper", amount: 2,
     text: t("logBurn", { name: cardDisplayName(card), n: player.deck.length }) });
-  if (battle.deep >= 4) {
-    player.hp = Math.max(1, player.hp - 3);
-    events.push({ kind: "hurt", who: "keeper", amount: 3, blocked: 0, text: t("logBurnDeep") });
-  }
   if (battle.relics.includes("sunkenOil")) healKeeper(player, 5, events, t("logSunkenOil"));
   drawCards(battle, 1, events);
   checkWatch(battle, prevLight, events);
@@ -170,9 +169,13 @@ export function startPlayerTurn(player, battle, events) {
   battle.dimSkillUsed = false; battle.hoodUsed = false;
   battle.dialUsed = false; battle.dialCount = 0; battle.crossedUids = new Set();
   for (const c of [...battle.hand, ...battle.discardPile]) delete c.tempCost;
-  // Fallen Keeper passive — Light Theft: steals 1 Lantern Light each turn.
-  if (battle.enemies.some((e) => e.id === "fallenKeeper" && e.hp > 0) && battle.turn > 1 && battle.light > 0) {
-    battle.light = Math.max(0, battle.light - 1);
+  // Fallen Keeper passive — Light Theft: steals 2 Lantern Light each turn,
+  // converting each stolen point into 4 Block (max +8).
+  const fallen = battle.enemies.find((e) => e.id === "fallenKeeper" && e.hp > 0);
+  if (fallen && battle.turn > 1 && battle.light > 0) {
+    const stolen = Math.min(2, battle.light);
+    battle.light -= stolen;
+    fallen.block += stolen * 4;
     events.push({ kind: "status", who: "keeper", text: t("logLightTheft", { light: battle.light }) });
   }
   battle.energy = battle.maxEnergy + (player.relics.includes("brassKey") ? 1 : 0) + (battle.nextOil || 0);
@@ -215,7 +218,7 @@ export function previewDamage(player, battle, card, enemy, alreadyLit = false, d
   // Before playing, preview the brightness after this card kindles; during
   // resolution the light has already risen, so don't count the gain twice.
   const litLight = alreadyLit ? battle.light
-    : Math.min(10, battle.light + cardLightGain(card));
+    : Math.min(battle.maxLight || 10, battle.light + cardLightGain(card));
   let base = d.dmg || 0;
   if (d.blazingDmg && litLight >= 8) base = d.blazingDmg;
   if (d.coronaPer) base = battle.light * d.coronaPer;
@@ -248,9 +251,12 @@ function damageEnemy(player, battle, enemy, rawAmount, events, source, bonus = 0
     enemy.brine = Math.floor(enemy.brine / 2);
     enemy.vulnerable = Math.floor(enemy.vulnerable / 2);
     enemy.weak = Math.floor(enemy.weak / 2);
-    if (battle.deep >= 5) enemy.block += 15;
+    if (battle.deep >= 5) enemy.block += 12;
     if (enemy.id === "fallenKeeper") {
-      battle.light = 0; // Half-health: he snuffs your lamp out entirely.
+      // Half-health: light -4 (not snuffed out) and he is Glow-marked +2,
+      // opening a dark-face counter window.
+      battle.light = Math.max(0, battle.light - 4);
+      enemy.vulnerable += 2;
       events.push({ kind: "status", who: enemy.uid, text: t("logFallenPhase") });
     } else {
       battle.light = Math.max(0, battle.light - 4);
@@ -302,15 +308,15 @@ export function playCard(player, battle, card, target, events) {
   events.push({ kind: "play", text: t("logPlay", { name }) });
 
   const gain = cardLightGain(card);
-  if (gain > 0 && battle.light < 10) {
-    battle.light = Math.min(10, battle.light + gain);
+  if (gain > 0 && battle.light < (battle.maxLight || 10)) {
+    battle.light = Math.min(battle.maxLight || 10, battle.light + gain);
     events.push({ kind: "light", who: "keeper", amount: gain,
       text: t("logLightRise", { light: battle.light, tier: t("tier" + lightTier(battle.light)),
         attacks: lightBonus(battle.light) ? t("logLightAttacks", { n: lightBonus(battle.light) }) : "" }) });
   }
-  if (d.lightDelta) battle.light = Math.max(0, Math.min(10, battle.light + d.lightDelta));
+  if (d.lightDelta) battle.light = Math.max(0, Math.min(battle.maxLight || 10, battle.light + d.lightDelta));
   if (d.trimValve) {
-    if (battle.light <= 5) battle.light = Math.min(10, battle.light + d.trimValve);
+    if (battle.light <= 5) battle.light = Math.min(battle.maxLight || 10, battle.light + d.trimValve);
     else { battle.light = Math.max(0, battle.light - d.trimValve); drawCards(battle, 2, events); }
   }
   if (battle.searingHood > 0 && !battle.hoodUsed && battle.light >= 8) {
@@ -526,7 +532,7 @@ export function runEnemyTurn(player, battle, events) {
       if (move.kind === "attack") {
         const hits = move.hits || 1;
         for (let h = 0; h < hits && player.hp > 0; h++) {
-          damageKeeper(player, battle, intentHitDamage(enemy), events, `${enemyDisplayName(enemy)} (${moveDisplayLabel(move.label)})`);
+          damageKeeper(player, battle, intentHitDamage(enemy, battle.light), events, `${enemyDisplayName(enemy)} (${moveDisplayLabel(move.label)})`);
           if (battle.thorns > 0 && enemy.hp > 0)
             damageEnemy(player, battle, enemy, battle.thorns, events, t("logThorns"), 0);
         }

@@ -957,3 +957,13 @@ body.tutorial-battle #btn-dial, body.tutorial-battle #btn-burn { visibility: hid
 .card.cross-preview::before { content: "⇄"; position: absolute; top: -24px; left: 50%;
   transform: translateX(-50%); color: #5eead4; font-size: 19px; pointer-events: none; }
 .card { position: relative; }
+
+/* ---- mobile two-step tap: first tap enlarges card to read ---- */
+#hand .card.touch-preview {
+  transform: translateY(-46px) rotate(0deg) scale(1.38) !important;
+  z-index: 60 !important;
+  box-shadow: 0 0 0 2px #5eead4, 0 18px 44px rgba(0,0,0,.65);
+}
+@media (max-height: 500px) {
+  #hand .card.touch-preview { transform-origin: 50% 100%; transform: translateY(16px) rotate(0deg) scale(1.22) !important; }
+}
