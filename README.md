@@ -16,9 +16,10 @@ python3 -m http.server 8000
 
 ## How it plays
 
-- Three-cabin graph map (27 nodes, 3-2-2-1-1 per cabin): crossable
-  branches, loop-back through cleared rooms, elites you can walk around,
-  and a boss at the top of the third cabin
+- Three-cabin graph map (27 nodes): each cabin is seed-generated from
+  one of three skeletons (diamond / fork / hourglass) with randomized
+  rooms, edges and layout — crossable branches, loop-back through
+  cleared rooms, elites you can walk around, boss atop the third cabin
 - Bilingual (中文 / English), playable on desktop and mobile landscape;
   cards can be clicked or dragged onto their target
 - The lantern's light window decides which cards in hand are lit: lit cards

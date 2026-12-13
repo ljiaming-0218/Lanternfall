@@ -376,7 +376,7 @@ function mapBoardHtml(interactive) {
   const act = interactive ? actOf(cur ? cur.floor : 0) : null;
   const lo = act ? (act - 1) * 5 : 0, hi = act ? Math.min(14, act * 5) : 14;
   const inView = (n) => n && n.floor >= lo && n.floor <= hi;
-  const yOf = (n) => act ? 90 - (80 * (n.floor - lo)) / Math.max(1, hi - lo) : floorY(n.floor);
+  const yOf = (n) => (act ? 90 - (80 * (n.floor - lo)) / Math.max(1, hi - lo) : floorY(n.floor)) + (n.yOff || 0) * (act ? 1 : 0.35);
   let lines = "";
   const drawn = new Set();
   for (const node of state.map.nodes.values()) {
