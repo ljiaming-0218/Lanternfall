@@ -10,9 +10,10 @@ import { ROOM_TYPES, actOf, floorY, generateMap, reachableRooms, roomBlurb, room
 import { getLang, setLang, t } from "./i18n.js";
 import { burnCard, cardLightGain, checkBattleEnd, dialLimit, effectiveCost, healKeeper,
   isDarkCard, lightBonus, lightTier, litCount, newBattle, playCard,
-  previewDamage, rotateHand, runEnemyTurn, startPlayerTurn } from "./battle.js";
+  previewDamage, rotateHand, runEnemyTurn, startPlayerTurn, expeditionPreview } from "./battle.js";
 import { creatureSvg, iconSvg, keeperArt } from "./art.js";
 import { setLightTier, setSoundEnabled, sfx, unlockAudio } from "./audio.js";
+import { EXP_VERSION, CABINS, offers, expDeck, newExpMap, freshExp, stream, availability, moveExp, pollCard } from "./expedition.js";
 
 const $ = (id) => document.getElementById(id);
 const GOLD_CAP = 120;
@@ -35,9 +36,11 @@ const state = {
 };
 
 /* ------------------------------------------------------- meta + save (P0) */
-const META_KEY = "lanternfall-meta-v1";
-const RUN_KEY = "lanternfall-run-v1";
-const DAILY_KEY = "lanternfall-daily-v1";
+const META_KEY = "lanternfall-threecabins-meta-v1";
+const RUN_KEY = "lanternfall-threecabins-classic-v1";
+const EXP_KEY = "lanternfall-threecabins-expedition-v1";
+const DAILY_KEY = "lanternfall-threecabins-daily-v1";
+const runKey=()=>state.exp?EXP_KEY:RUN_KEY;
 /** Daily modifiers rotate by UTC day number (see dailyInfoFor). */
 const DAILY_MODIFIERS = ["dimStart", "doubleShift", "extraElite",
   "blazingStart", "ironKeeper", "glassKeeper"];
@@ -184,13 +187,13 @@ function harvestCounters() {
   refreshUnlocks();
   refreshHonors();
 }
-const serializeCard = (c) => ({ id: c.id, up: Boolean(c.up) });
-const reviveCard = (c) => makeCard(c.id, c.up);
+const serializeCard = (c) => ({ id: c.id, up: Boolean(c.up), ...(c.expId?{expId:c.expId}:{}) });
+const reviveCard = (c) => Object.assign(makeCard(c.id,c.up),c.expId?{expId:c.expId}:{});
 function saveRun(screen) {
   if (!state.player || !state.map || state.screen === "title" || state.screen === "end") return;
   try {
-    localStorage.setItem(RUN_KEY, JSON.stringify({
-      v: 1, screen, seed: state.seed, rngState: state.rng.getState ? state.rng.getState() : null,
+    localStorage.setItem(runKey(), JSON.stringify({
+      v: 1, screen, exp: state.exp||null, expEdges: state.exp?state.map.edges:null, seed: state.seed, rngState: state.rng.getState ? state.rng.getState() : null,
       deep: state.deep, daily: state.daily, elapsedMs: currentElapsedMs(),
       player: { ...state.player, deck: state.player.deck.map(serializeCard) },
       floors: state.map.floors, currentRoomId: state.currentRoomId,
@@ -202,18 +205,20 @@ function saveRun(screen) {
     }));
   } catch { /* storage full / private mode */ }
 }
-function loadRunSave() {
+function loadRunSave(key = RUN_KEY) {
   try {
-    const raw = localStorage.getItem(RUN_KEY);
+    const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : null;
   } catch { return null; }
 }
-function clearRunSave() {
-  try { localStorage.removeItem(RUN_KEY); } catch { /* ignore */ }
+function clearRunSave(key = runKey()) {
+  try { localStorage.removeItem(key); } catch { /* ignore */ }
 }
-function continueRun() {
-  const save = loadRunSave();
+function continueRun(key = RUN_KEY) {
+  const save = loadRunSave(key);
   if (!save) return;
+  state.exp=save.exp||null;
+  if(state.exp&&(state.exp.version!==EXP_VERSION||!Array.isArray(save.expEdges))){toast(expT("远征存档版本不支持","Unsupported expedition save"));return;}
   state.seed = save.seed;
   state.rng = makeRng(save.seed);
   if (save.rngState != null && state.rng.setState) state.rng.setState(save.rngState);
@@ -233,7 +238,10 @@ function continueRun() {
     && save.floors.every((row) => Array.isArray(row) && row.length
       && row.every((n) => n && n.id && Number.isFinite(n.floor) && Number.isFinite(n.x)
         && Array.isArray(n.next) && ROOM_TYPES[n.type]));
-  if (floorsOk) {
+  if(state.exp){
+    state.map={floors:save.floors,nodes:new Map(save.floors.flat().map(n=>[n.id,n])),edges:save.expEdges,expVersion:EXP_VERSION};
+    state.currentRoomId=save.currentRoomId;state.visited=new Set(save.visited);
+  } else if (floorsOk) {
     state.map = { floors: save.floors,
       nodes: new Map(save.floors.flat().map((n) => [n.id, n])) };
     state.currentRoomId = save.currentRoomId;
@@ -263,7 +271,8 @@ function continueRun() {
   const node = state.currentRoomId ? state.map.nodes.get(state.currentRoomId) : null;
   if (save.screen === "reward" && state.reward) renderReward();
   else if (save.screen === "room" && node) {
-    if (node.type === "rest") renderRest();
+    if(state.exp&&["repair","clinic","air","relic","meme","circuit","tune","lamp","forge"].includes(node.expKind))renderExpRoom(node);
+    else if (node.type === "rest") renderRest();
     else if (node.type === "shop") renderShop();
     else if (node.type === "treasure") renderTreasure();
     else renderMystery();
@@ -275,6 +284,7 @@ function continueRun() {
 /* ------------------------------------------------------------------ setup */
 function newRun(seed, deep = 0, opts = {}) {
   state.seed = seed;
+  state.exp=opts.exp?freshExp():null;
   state.deep = deep;
   state.daily = opts.daily || null;
   state.dailyResult = null;
@@ -291,13 +301,14 @@ function newRun(seed, deep = 0, opts = {}) {
     hp, maxHp: hp, gold: 99, baseEnergy: mod === "glassKeeper" ? 4 : 3,
     maxLightBonus: 0, deck: starterDeck(state.rng), relics: [],
   };
-  state.map = generateMap(state.rng);
+  if(opts.exp)state.player.deck=expDeck(opts.exp);
+  state.map = opts.exp?newExpMap(seed):generateMap(state.rng);
   if (deep >= 2 || mod === "extraElite") { // one extra Elite on floor 4
     const row = state.map.floors[4];
     if (!row.some((n) => n.type === "elite")) row[0].type = "elite";
   }
-  state.currentRoomId = null;
-  state.visited = new Set();
+  state.currentRoomId = opts.exp?"e1H":null;
+  state.visited = new Set(opts.exp?["e1H"]:[]);
   state.battle = null;
   state.stats = { battlesWon: 0, cardsDrafted: 0, goldEarned: 0, rooms: 0,
     elites: 0, turns: 0, burns: 0 };
@@ -316,7 +327,7 @@ function updateHud() {
   $("hud-hp").textContent = `HP ${p.hp}/${p.maxHp}`;
   $("hud-gold").textContent = `◉ ${p.gold}`;
   const node = state.currentRoomId ? state.map.nodes.get(state.currentRoomId) : null;
-  $("hud-floor").textContent = node
+  $("hud-floor").textContent = state.exp&&node ? CABINS[node.cabin-1].name[getLang()]+" · "+expName(node) : node
     ? `${getLang() === "zh" ? `第${actOf(node.floor)}段` : `Act ${actOf(node.floor)}`} · ${t("ascent", { floor: node.floor + 1 })} · ${roomLabel(node.type)}`
     : t("floodedDoor");
   $("hud-seed").textContent = state.daily
@@ -368,6 +379,133 @@ function toast(message) {
 }
 
 /* ------------------------------------------------------------------- map */
+/* Separate Expedition mode: classic, daily, and deployed saves are untouched. */
+const expT=(zh,en)=>getLang()==="zh"?zh:en;
+const expName=n=>n?.name?.[getLang()]||"";
+const expRng=(name,id=state.currentRoomId||"start")=>stream(state.seed,name+":"+id);
+function expButton(parent,label,fn,disabled=false,cls="secondary-btn"){
+ const b=document.createElement("button");b.type="button";b.className=cls;b.textContent=label;b.disabled=disabled;
+ b.addEventListener("click",fn);parent.appendChild(b);return b;
+}
+function openExpStart(){
+ const params=new URLSearchParams(window.location.search),specified=Number(params.get("seed"));
+ const seed=Number.isInteger(specified)&&specified>0&&specified<=4294967295?specified:Math.floor(Math.random()*900000)+100000;
+ const specs=offers(seed);
+ openOverlay(expT("三舱远征 · 选起手","Three Cabins · Choose your deck"),'<div class="exp-choices" id="exp-deck-choices"></div>',"exp-start");
+ const parent=$("exp-deck-choices");
+ specs.forEach((ids,i)=>{
+  const b=expButton(parent,i===0?expT("明灯","Lamplight"):expT("暗潮","Undertow"),()=>{
+   closeOverlay();newRun(seed,0,{exp:ids});meta.stats.runs++;saveMeta();renderMap();
+  },false,"big-btn");
+  const small=document.createElement("small");small.textContent=ids.map(id=>cardDisplayName(makeCard(id))).join(" · ");b.appendChild(small);
+ });
+}
+function expTitle(){
+ const wrap=$("exp-title");if(!wrap)return;
+ wrap.replaceChildren();const saved=loadRunSave(EXP_KEY);
+ if(saved){
+  const current=saved.floors?.flat().find(n=>n.id===saved.currentRoomId),d=current?.cabin??1;
+  expButton(wrap,expT("继续三舱 · 第 "+d+" 舱","Continue expedition · Cabin "+d),()=>continueRun(EXP_KEY),false,"big-btn");
+  expButton(wrap,expT("另开远征…","New expedition…"),()=>{
+   openOverlay(expT("替换远征进度？","Replace expedition progress?"),'<div id="exp-confirm"></div>',"exp-confirm");
+   expButton($("exp-confirm"),expT("确认新开","Confirm new run"),openExpStart,false,"big-btn");
+  });
+ }else expButton(wrap,expT("开始三舱远征","Start Three Cabins"),openExpStart,false,"big-btn");
+}
+const expLane=branch=>branch==="L"?expT("维修","Repair"):branch==="C"?expT("构筑","Build"):expT("夺宝","Raid");
+function renderExpMap(){
+ const e=state.exp,node=state.map.nodes.get(state.currentRoomId),c=node.cabin,root=$("exp-root");
+ root.replaceChildren();root.hidden=false;$("classic-map").hidden=true;
+ const strips=document.createElement("div");strips.className="exp-strips";
+ CABINS.forEach((z,i)=>{const span=document.createElement("span");span.className=i+1===c?"now":"";
+  span.textContent=(i+1<c?"✓ ":i+1>c?"○ ":"◆ ")+(z.name[getLang()]||z.name.en);strips.appendChild(span);});root.appendChild(strips);
+ const board=document.createElement("div");board.className="exp-plot";root.appendChild(board);
+ const local=[...state.map.nodes.values()].filter(n=>n.cabin===c);
+ const coords=new Map(local.map(n=>[n.id,n]));const drawn=new Set();
+ const ac=(n)=>availability(state.map,e,state.player,node.id,n.id);
+ const svg=document.createElementNS("http://www.w3.org/2000/svg","svg");svg.setAttribute("viewBox","0 0 100 100");svg.setAttribute("preserveAspectRatio","none");
+ svg.setAttribute("aria-hidden","true");board.appendChild(svg);
+ for(const edge of state.map.edges){
+  const a=coords.get(edge.from),b=coords.get(edge.to);
+  if(!a||!b||a.expKind==="gate"&&b.expKind==="hub")continue;
+  const key=[a.id,b.id].sort().join("|");if(drawn.has(key))continue;drawn.add(key);
+  const line=document.createElementNS("http://www.w3.org/2000/svg","line");
+  const live=(a.id===node.id&&ac(b).ok)||(b.id===node.id&&ac(a).ok);
+  for(const [k,v] of Object.entries({x1:a.x,y1:a.y,x2:b.x,y2:b.y,stroke:live?"#e5bf71":"#537986","vector-effect":"non-scaling-stroke","stroke-width":live?2:1.3,"stroke-dasharray":edge.gold?"4 4":"none"}))line.setAttribute(k,v);
+  svg.appendChild(line);
+ }
+ for(const n of local){
+  const a=ac(n),is=n.id===node.id,done=state.visited.has(n.id),txt=(done&&!is?"✓ ":"")+expName(n);
+  const b=expButton(board,txt,()=>enterRoom(n),!a.ok,"exp-node"+(a.ok?" ready":"")+(is?" is-current":"")+(done?" done":""));
+  b.dataset.expRoom=n.id;b.style.left=n.x+"%";b.style.top=n.y+"%";
+  const tip=a.edge?.gold&&!e.paid.includes(node.id+">"+n.id)?expT("捷径 · 15 金","Shortcut · 15 Gold"):n.branch?expLane(n.branch):"";
+  b.title=a.reason==="gold"?expT("捷径需要 15 金","Shortcut requires 15 Gold"):a.reason==="branches"?expT("本舱最多开两条支路","Two lanes per cabin"):tip;
+  if(a.ok&&a.edge.gold&&!e.paid.includes(node.id+">"+n.id))b.textContent+=" · 15 ◉";
+ }
+ const msg=document.createElement("div");msg.className="exp-legend";
+ msg.textContent=e.seals[c-1]?expT("已取钥匙 · 上行闸可用","Key secured · upgate unlocked"):
+  expT("维修 / 构筑 / 夺宝：完成任一支路拿钥匙，本舱最多两条","Repair / Build / Raid: finish any lane to unlock the gate. Two lanes max.");
+ root.appendChild(msg);
+ for(const id of node.next){const n=state.map.nodes.get(id);if(n?.cabin!==c&&ac(n).ok)expButton(root,expT("进入下一舱","Enter next cabin"),()=>enterRoom(n),false,"big-btn exp-advance");}
+ showScreen("map");saveRun("map");
+}
+function expRoomDone(node){
+ if(node.terminal)state.exp.seals[node.cabin-1]=true;
+ renderMap();
+}
+function renderExpRoom(node){
+ if(!node)return renderMap();
+ state.roomRender=()=>renderExpRoom(node);
+ const p=state.player,e=state.exp,finish=(fn)=>()=>{fn?.();expRoomDone(node);};
+ const rest=(n)=>()=>healKeeper(p,n,[],expT("休整","Rest"));
+ const chooseUpgrade=()=>openDeckOverlay(t("chooseUpgrade"),(c)=>{c.up=true;closeOverlay();expRoomDone(node);},c=>!c.up);
+ const kind=node.expKind;
+ if(kind==="meme"&&!state.roomData){
+   const marked=pollCard(state.seed,p.deck);
+   state.roomData={echoId:marked?.expId||null};
+ }
+ let story=expT("这里的选择只结算一次。","This room pays out once.");
+ if(kind==="meme")story=expT("留声筒反复说：把我放到下一张。标记只持续下一战。亮面净化；暗面传给右边，首次返 1 油抽 1；留在手里过回合掉 2 生命。",
+  "The recorder whispers: put me on the next card. One battle only. Light clears it, Dark passes it right (+1 Oil, draw 1 once). Holding it through end turn loses 2 HP.");
+ roomShell(expName(node),kind==="meme"?"eye":kind==="relic"?"chest":"lantern",story);
+ const opt=(zh,en,subZh,subEn,cb,disabled=false,icon="lantern")=>roomOption(icon,expT(zh,en),expT(subZh,subEn),cb,disabled);
+ if(kind==="meme"){
+   const card=p.deck.find(x=>x.expId===state.roomData.echoId);
+   opt("封存唱片：回 6 血","Seal the recording: heal 6","不带走回声","Leave the echo behind",finish(rest(6)));
+   opt("带走录音："+(card?cardDisplayName(card):"无可标牌"),"Record: "+(card?cardDisplayName(card):"no match"),"给这张实体牌加回声；不改其他同名牌","Mark this physical card, not other copies",finish(()=>{e.offered=true;e.pollution=card.expId;}),!card||e.offered,"eye");
+ }else if(kind==="circuit"){
+   for(const id of ["expCircuit","expFilm","expLever"]){
+     const card=makeCard(id);const title=cardDisplayName(card);
+     roomOption(cardDef(card).icon,title,cardDef(card).displayText,finish(()=>{card.expId="exp-loot-"+(++e.nextId);p.deck.push(card);codexSee("cards",[id]);}),p.deck.some(c=>c.id===id));
+   }
+ }else if(kind==="repair"||kind==="tune"){
+   opt("升级一张牌","Upgrade one card","选择牌组里未升级的牌","Choose an unupgraded card",chooseUpgrade,!p.deck.some(c=>!c.up),"wrench");
+   if(kind==="repair")opt("休整 +9","Heal 9","不升级","Skip the upgrade",finish(rest(9)),p.hp>=p.maxHp);
+   else {
+    const ids=["expCircuit","expFilm","expLever"].filter(id=>!p.deck.some(c=>c.id===id));const id=ids[0];
+    if(id)opt("用普通牌换："+cardDisplayName(makeCard(id)),"Trade a common for "+cardDisplayName(makeCard(id)),"交换前先选择交出的牌","Choose the card you trade away",()=>openDeckOverlay(expT("选择要换掉的普通牌","Choose a common to exchange"),c=>{
+     const at=p.deck.indexOf(c);if(at<0)return; p.deck[at]=Object.assign(makeCard(id),{expId:"exp-loot-"+(++e.nextId)});codexSee("cards",[id]);closeOverlay();expRoomDone(node);
+    },c=>["common","starter"].includes(cardDef(c).rarity)),!p.deck.some(c=>["common","starter"].includes(cardDef(c).rarity)));
+   }
+ }else if(kind==="clinic"||kind==="air"){
+   const n=kind==="clinic"?12:14;
+   opt("休整 +"+n,"Heal "+n,"最多回到生命上限","Capped at max HP",finish(rest(n)),p.hp>=p.maxHp);
+   if(kind==="air")opt("带盾进 Boss 战","Take a shield to the boss","开场 +6 格挡，只用一次","+6 starting Block, once",finish(()=>{e.bossBlock=6;}));
+   else opt("移除一张牌","Remove one card","牌组最少保留五张","Keep at least five",()=>openDeckOverlay(t("chooseRemove"),c=>{if(p.deck.length<=5)return;p.deck.splice(p.deck.indexOf(c),1);closeOverlay();expRoomDone(node);}),p.deck.length<=5,"scissors");
+ }else if(kind==="relic"){
+   if(!state.roomData){const r=expRng("relic");const a=randomUnownedRelic(r),b=randomUnownedRelic(r);state.roomData={choices:[...new Set([a,b].filter(Boolean))]};saveRun("room");}
+   for(const id of state.roomData.choices)roomOption(RELIC_LIBRARY[id].icon,relicDisplayName(id),relicDisplayText(id),finish(()=>grantRelic(id)));
+   if(node.cabin===1||!state.roomData.choices.length)opt("拿 30 金","Take 30 Gold","受持金上限限制","Subject to gold cap",finish(()=>{state.stats.goldEarned+=gainGold(p,30);}),false,"orb");
+ }else if(kind==="lamp"){
+   for(const l of [3,6])opt("Boss 开局灯火 "+l,"Boss starting Light "+l,"只设置下一场 Boss 战","Boss fight only",finish(()=>{e.bossLight=l;}));
+ }else if(kind==="forge"){
+   const pick=(left)=>openDeckOverlay(expT("选一张未升级牌","Pick an unupgraded card"),c=>{c.up=true;left--;state.roomData={left};saveRun("room");closeOverlay();if(left&&p.deck.some(x=>!x.up))renderExpRoom(node);else expRoomDone(node);},c=>!c.up);
+   const left=state.roomData?.left??2;
+   opt("剩余升级 "+left,"Remaining upgrades "+left,"一次选一张","One pick at a time",()=>pick(left),!left||!p.deck.some(c=>!c.up),"wrench");
+ }
+ opt(node.terminal?"离开并取舱门钥匙":"离开",node.terminal?"Leave with key":"Leave","不再领取其他奖励","No other reward",finish(),false,"walk");
+}
+
 function mapBoardHtml(interactive) {
   const reachable = new Set(reachableRooms(state.map, state.currentRoomId, state.visited));
   // One cabin (act) at a time so nodes never pile up; include the next
@@ -415,6 +553,8 @@ function mapBoardHtml(interactive) {
 }
 
 function renderMap() {
+  if(state.exp)return renderExpMap();
+  $("exp-root").hidden=true;$("classic-map").hidden=false;
   const { lines, nodes } = mapBoardHtml(true);
   $("map-lines").innerHTML = lines;
   $("map-nodes").innerHTML = nodes;
@@ -426,6 +566,14 @@ function renderMap() {
 }
 
 function enterRoom(node) {
+  if(!node||state.screen!=="map")return;
+  if(state.exp){
+    const a=moveExp(state.map,state.exp,state.player,state.currentRoomId,node.id);
+    if(!a.ok){toast(expT("这条路现在不能走","Route unavailable"));return;}
+    if(node.expKind==="hub"||node.expKind==="gate"){
+       state.visited.add(node.id);state.currentRoomId=node.id;renderMap();return;
+    }
+  }
   if (state.visited.has(node.id)) { // loop back through a cleared room: no rewards again
     state.currentRoomId = node.id; sfx.select(); updateHud();
     toast(getLang() === "zh" ? "已清理的房间 · 仅通行" : "Cleared room · passage only");
@@ -437,6 +585,7 @@ function enterRoom(node) {
   state.stats.rooms++;
   sfx.select();
   updateHud();
+  if(state.exp&&["repair","clinic","air","relic","meme","circuit","tune","lamp","forge"].includes(node.expKind)){renderExpRoom(node);return;}
   if (node.type === "battle" || node.type === "elite" || node.type === "boss") {
     startBattle(node.type, node.floor);
   } else if (node.type === "rest") renderRest();
@@ -458,9 +607,10 @@ function startBattle(kind, floor) {
   state.harvested = null;
   // Daily: encounter, enemy rolls, shuffle and in-battle randomness all come
   // from a per-room stream, and the boss is fixed by the date hash.
-  const rng = state.daily
+  const rng = state.exp?expRng("battle"):state.daily
     ? dailyStream(`battle:${state.currentRoomId || `${kind}${floor}`}`) : state.rng;
-  const ids = state.daily && kind === "boss" ? [state.daily.bossId]
+  const expNode=state.exp?state.map.nodes.get(state.currentRoomId):null;
+  const ids=expNode?.eliteId?[expNode.eliteId]:state.daily && kind === "boss" ? [state.daily.bossId]
     : pickEncounter(rng, floor, kind);
   const scale = kind === "boss" ? 0 : Math.floor(floor * 1.2); // 15 floors: gentler per-floor HP
   const enemies = ids.map((id) => spawnEnemy(id, rng, scale));
@@ -475,17 +625,20 @@ function startBattle(kind, floor) {
     if (state.deep >= 2) e.dmgMult = 1.10;
   }
   const mod = state.daily?.modifier;
-  state.battle = newBattle(state.player, enemies, rng, { deep: state.deep,
-    dailyModifier: mod || null,
-    startLight: mod === "dimStart" ? 2 : mod === "blazingStart" ? 8 : undefined });
+  const pending=state.exp?.pollution?state.player.deck.find(c=>c.expId===state.exp.pollution):null;
+  state.battle=newBattle(state.player,enemies,rng,{deep:state.deep,dailyModifier:mod||null,
+    expOpening:state.exp?.firstCombat===true,echoUid:pending?.uid,
+    startLight:kind==="boss"&&state.exp?.bossLight!=null?state.exp.bossLight:mod==="dimStart"?2:mod==="blazingStart"?8:undefined});
+  if(state.exp){state.exp.firstCombat=false;state.exp.pollution=null;}
   state.selectedCard = null;
   state.burnMode = false;
   const events = [];
   startPlayerTurn(state.player, state.battle, events);
+  if(state.exp&&kind==="boss")state.battle.block+=state.exp.bossBlock;
   state.battleFloor = floor;
   // First-battle tutorial (new players only; meta flag skips it forever):
   // preset hand vs a 22 HP Lantern Guppy telegraphing 5 damage.
-  state.tutorial = !meta.tutorialDone && !state.daily && state.deep === 0 && kind === "battle"
+  state.tutorial = !state.exp && !meta.tutorialDone && !state.daily && state.deep === 0 && kind === "battle"
     && floor === 0 && state.stats.battlesWon === 0 && !state.sceneMode;
   if (state.tutorial) {
     const guppy = state.battle.enemies[0];
@@ -633,14 +786,21 @@ function renderBattle() {
     : p.deck.length <= 5 ? t("burnTooFew") : t("burnCardSub");
   let tutArrowUsed = false;
   b.hand.forEach((card, i) => {
-    if (i === lit && lit > 0 && lit < n) {
+    if (i === (b.lightFromRight?n-lit:lit) && lit > 0 && lit < n) {
       const boundary = document.createElement("div");
       boundary.className = "light-boundary";
       boundary.setAttribute("aria-hidden", "true"); // no floating zone labels (v3 seal)
       hand.appendChild(boundary);
     }
-    const dark = i >= lit;
+    const dark=isDarkCard(b,card);
     const el = cardElement(card, { keyIndex: i + 1, dark, battle: b });
+    const detail=expeditionPreview(b,card);
+    if(b.echo?.uid===card.uid){
+      el.classList.add("exp-echo");
+      const mark=document.createElement("span");mark.className="exp-flag";mark.textContent=expT("回声","ECHO");el.querySelector(".card-foot")?.appendChild(mark);
+    }
+    const hint=()=>expBattleInfo(detail);
+    el.addEventListener("mouseenter",hint);el.addEventListener("touchstart",hint,{passive:true});
     el.dataset.uid = card.uid;
     el.classList.add(dark ? "dark-card" : "lit-card");
     const step = tutorialStep();
@@ -665,8 +825,18 @@ function renderBattle() {
     el.addEventListener("touchstart", () => showCrossPreview(card), { passive: true });
     hand.appendChild(el);
   });
+  expBattleInfo(expeditionPreview(b,state.selectedCard||b.hand.find(c=>c.uid===state.touchPreviewUid)||{}));
   renderTutorial();
   updateHud();
+}
+function expBattleInfo(detail=""){
+ const b=state.battle,el=$("exp-battle-info");if(!el||!b)return;
+ const base=[];
+ if(b.echo)base.push(expT("回声 · 滞留手牌 −2 HP","Echo · held at end: −2 HP"));
+ if(b.expWire)base.push(expT("接线 "+b.expChain.n+"/3 · 回充 "+b.expChain.hits+"/2","Circuit "+b.expChain.n+"/3 · refunds "+b.expChain.hits+"/2"));
+ if(b.lightFromRight)base.push(expT("右侧入光","Light from the right"));
+ if(detail)base.push(detail);
+ el.textContent=base.join(" ｜ ");el.hidden=!base.length;
 }
 
 /** Which hand cards would cross the light boundary if `card` were played? */
@@ -675,20 +845,21 @@ function crossingUids(card) {
   const idx = b.hand.indexOf(card);
   if (idx < 0) return [];
   const d = cardDef(card);
-  const dark = idx >= litCount(b.light, Infinity, b.relics);
+  const dark=isDarkCard(b,card);
   let light = Math.min(b.maxLight || 10, b.light + cardLightGain(card));
   if (d.lightDelta) light = Math.max(0, Math.min(b.maxLight || 10, light + d.lightDelta));
   if (d.coronaPer || d.blackoutPer) light = 0;
   if (dark && d.type === "skill") light = Math.max(0, light - 1);
   if (dark && d.type === "power") light = Math.max(0, light - 2);
-  const litBefore = litCount(b.light, Infinity, b.relics);
-  const litAfter = litCount(light, Infinity, b.relics);
+  if(d.trimValve)light=light<=5?Math.min(b.maxLight,light+d.trimValve):Math.max(0,light-d.trimValve);
+  const litAfter=litCount(light,Infinity,b.relics);
+  const n=b.hand.length-1,right=Boolean(d.expRight||b.lightFromRight);
   const out = [];
   let newIdx = 0;
   b.hand.forEach((c, i) => {
     if (i === idx) return;
-    const wasDark = i >= litBefore;
-    const willDark = newIdx >= litAfter;
+    const wasDark=isDarkCard(b,c);
+    const willDark=(right?n-1-newIdx:newIdx)>=litAfter;
     if (wasDark !== willDark) out.push(c.uid);
     newIdx++;
   });
@@ -992,7 +1163,8 @@ function endTurn() {
 
 function afterBattleAction() {
   const b = state.battle;
-  if (!b.over) return;
+  if (!b.over || b.settlementQueued) return;
+  b.settlementQueued=true;
   if (!b.turnsCounted) { // total turns for the daily report, counted once
     b.turnsCounted = true;
     state.stats.turns = (state.stats.turns || 0) + b.turn;
@@ -1095,7 +1267,7 @@ function showReward() {
     healKeeper(p, 4, events, t("srcPearlHeart"));
   }
   if (kind === "boss") { showEnd(true); return; }
-  const rng = state.daily
+  const rng = state.exp?expRng("reward"):state.daily
     ? dailyStream(`reward:${state.currentRoomId || kind}`) : state.rng;
   let gold = kind === "elite" ? 55 + Math.floor(rng() * 30)
     : 18 + Math.floor(rng() * 16);
@@ -1129,6 +1301,7 @@ function renderReward() {
     el.addEventListener("click", () => openCardZoom(card, {
       actionLabel: getLang() === "zh" ? "选这张牌" : "Take this card",
       onAction: () => {
+        if(state.exp&&!card.expId)card.expId="exp-loot-"+(++state.exp.nextId);
         p.deck.push(card);
         state.stats.cardsDrafted++;
         sfx.coin();
@@ -1575,6 +1748,7 @@ function openHelp() {
 }
 
 function openMapOverlay() {
+  if(state.exp){openOverlay(expT("三舱路线","Cabin Routes"),CABINS.map((x,i)=>`<p>${i+1} · ${x.name[getLang()]}</p>`).join(""),"map");return;}
   const { lines, nodes } = mapBoardHtml(false);
   openOverlay(t("mapTitle"),
     `<div id="map-board" class="overlay-map-board"><svg id="map-lines" preserveAspectRatio="none">${lines}</svg>` +
@@ -1633,7 +1807,7 @@ document.addEventListener("keydown", (event) => {
 function startFromTitle() {
   meta.stats.runs++;
   saveMeta();
-  clearRunSave();
+  clearRunSave(RUN_KEY);
   newRun(Math.floor(Math.random() * 900000) + 100000, state.deepPick);
   renderMap();
   toast(t("chooseRoom"));
@@ -1657,7 +1831,7 @@ function startDaily() {
   }
   meta.stats.runs++;
   saveMeta();
-  clearRunSave();
+  clearRunSave(RUN_KEY);
   newRun(info.seed, 0, { daily: { ...info, official } });
   renderMap();
   toast(t("dailyToast", { date: info.dateKey,
@@ -1706,6 +1880,7 @@ function renderTitle() {
     wrap.appendChild(btn);
   }
   $("deep-desc").textContent = t("deepDesc" + state.deepPick);
+  expTitle();
 }
 
 function makeBubbles() {
@@ -1891,11 +2066,11 @@ $("btn-start").addEventListener("click", startFromTitle);
 $("btn-codex").addEventListener("click", openCodex);
 $("btn-daily").addEventListener("click", startDaily);
 $("btn-copy-report").addEventListener("click", copyDailyReport);
-$("btn-continue").addEventListener("click", continueRun);
-$("btn-abandon").addEventListener("click", () => { clearRunSave(); renderTitle(); });
+$("btn-continue").addEventListener("click", () => continueRun(RUN_KEY));
+$("btn-abandon").addEventListener("click", () => { clearRunSave(RUN_KEY); renderTitle(); });
 $("btn-skip-tutorial").addEventListener("click", () => { endTutorial(); renderBattle(); });
 $("btn-again").addEventListener("click", () => {
-  if (state.daily) startDaily(); else startFromTitle();
+  if(state.exp)openExpStart();else if (state.daily) startDaily(); else startFromTitle();
 });
 $("btn-back-menu").addEventListener("click", () => {
   state.daily = null; state.dailyResult = null; state.dailyMetaSnapshot = null;
@@ -1992,6 +2167,7 @@ function rerenderCurrent() {
     if (state.overlayKind === "help") openHelp();
     else if (state.overlayKind === "map") openMapOverlay();
     else if (state.overlayKind === "deck") openDeckOverlay();
+    else if(state.overlayKind==="exp-start")closeOverlay();
     // "pick" overlays keep their callbacks; their cards re-render next open.
   }
   if (state.screen === "title") renderTitle();

@@ -5,7 +5,32 @@
 
 import { cardDef, cardDisplayName, makeCard, shuffleInPlace } from "./cards.js";
 import { enemyDisplayName, intentHitDamage, moveDisplayLabel, rollIntent } from "./enemies.js";
-import { t } from "./i18n.js";
+import { t, getLang } from "./i18n.js";
+import { echoSuccessor, expOpening } from "./expedition.js";
+const tx=(zh,en)=>getLang()==="zh"?zh:en;
+const note=(events,zh,en)=>events.push({kind:"status",text:tx(zh,en)});
+function echoMove(b,to){b.echo.uid=to;b.echo.wait=to===null;}
+export function expeditionPreview(b,c){
+ if(!c?.id)return "";
+ const dark=isDarkCard(b,c),d=cardDef(c);
+ const out=[];
+ if(b.echo?.uid===c.uid){
+   if(!dark)out.push(tx("亮面净化回声","Light purifies the echo"));
+   else {
+    const next=b.hand.find(x=>x.uid===echoSuccessor(b.hand,c.uid));
+    out.push(b.echo.movedTurn===b.turn?tx("本回合已传递：印记留在此牌","Already moved this turn; mark stays")
+      :next?tx("回声转给 "+cardDisplayName(next),"Echo moves to "+cardDisplayName(next)):tx("回声转给下一张抽到的牌","Echo moves to the next draw"));
+    if(!b.echo.reward)out.push(tx("首次暗放：+1 油、抽 1","+1 Oil and draw 1 on first dark release"));
+   }
+ }
+ if(b.expWire && !d.expWire && b.expChain.hits<2){
+   const q=b.expChain;const connected=q.last&&(q.last.dark===dark||q.last.type===d.type);
+   out.push(connected&&q.n===2?tx("本牌接通：+2 油、抽 1","Completes circuit: +2 Oil, draw 1"):
+     tx("接线 "+(connected?q.n+1:1)+"/3","Circuit "+(connected?q.n+1:1)+"/3"));
+ }
+ return out.join(" · ");
+}
+
 
 export function newBattle(player, enemies, rng, opts = {}) {
   const battle = {
@@ -30,7 +55,10 @@ export function newBattle(player, enemies, rng, opts = {}) {
     // expansion state
     nextOil: 0, thorns: 0, searingHood: 0, hoodUsed: false, noonBeacon: false,
     trenchEcho: 0, salineMist: 0, retainBlock: 0, refractNext: false,
+    lightFromRight:false, expWire:false, expChain:{last:null,n:0,hits:0},
+    echo: opts.echoUid == null ? null : {uid:opts.echoUid,wait:false,movedTurn:0,reward:false},
   };
+  if(opts.expOpening)expOpening(battle.drawPile,rng);
   return battle;
 }
 
@@ -60,7 +88,7 @@ const litOf = (battle) => litCount(battle.light, Infinity, battle.relics || []);
 /** Is this hand card currently outside the Light Window? */
 export function isDarkCard(battle, card) {
   const idx = battle.hand.indexOf(card);
-  return idx >= 0 && idx >= litOf(battle);
+  return idx >= 0 && (battle.lightFromRight ? battle.hand.length-1-idx : idx) >= litOf(battle);
 }
 /** Oil cost right now (dark Powers are 1 cheaper). */
 export function effectiveCost(battle, card) {
@@ -71,14 +99,12 @@ export function effectiveCost(battle, card) {
 
 /** Snapshot which hand cards sit in the Dark (by uid) before an action. */
 function darkSnapshot(battle) {
-  const lit = litOf(battle);
-  return new Map(battle.hand.map((c, i) => [c.uid, i >= lit]));
+  return new Map(battle.hand.map(c => [c.uid, isDarkCard(battle,c)]));
 }
 /** Relic triggers for cards that crossed Dark -> Light during an action. */
 function resolveCrossings(player, battle, before, events) {
-  const lit = litOf(battle);
-  battle.hand.forEach((card, i) => {
-    if (before.get(card.uid) !== true || i >= lit) return;
+  battle.hand.forEach((card) => {
+    if (before.get(card.uid) !== true || isDarkCard(battle,card)) return;
     if (battle.crossedUids.has(card.uid)) return;
     battle.crossedUids.add(card.uid);
     battle.counters.crossings++;
@@ -148,6 +174,7 @@ export function burnCard(player, battle, card, events) {
   battle.hand.splice(idx, 1);
   const deckIdx = player.deck.indexOf(card);
   if (deckIdx >= 0) player.deck.splice(deckIdx, 1);
+  if(battle.echo?.uid===card.uid){battle.echo=null;note(events,"烧掉标记牌：回声净化","Burned the marked card: echo cleared");}
   battle.burnUsed = true;
   battle.counters.burns++;
   battle.energy += 1;
@@ -170,6 +197,8 @@ export function cardLightGain(card) {
 }
 
 export function startPlayerTurn(player, battle, events) {
+  battle.expChain={last:null,n:0,hits:0};
+  battle.lightFromRight=false;
   battle.block = Math.min(battle.retainBlock || 0, battle.block);
   battle.dimSkillUsed = false; battle.hoodUsed = false;
   battle.dialUsed = false; battle.dialCount = 0; battle.crossedUids = new Set();
@@ -214,7 +243,9 @@ export function drawCards(battle, count, events) {
       battle.discardPile = [];
       events.push({ kind: "info", text: t("logShuffle") });
     }
-    battle.hand.push(battle.drawPile.pop());
+    const drawn=battle.drawPile.pop();
+    battle.hand.push(drawn);
+    if(battle.echo?.wait)echoMove(battle,drawn.uid);
   }
 }
 
@@ -304,11 +335,13 @@ export function playCard(player, battle, card, target, events) {
   const idx = battle.hand.indexOf(card);
   // Light Window: zone is judged at the moment of play, before this card
   // kindles the lantern. Playing shifts the remaining hand left.
-  const dark = idx >= litOf(battle);
+  const dark = isDarkCard(battle,card);
   const cost = dark && d.type === "power" ? Math.max(0, d.cost - 1) : d.cost;
   if (idx < 0 || battle.over || cost > battle.energy) return false;
   const beforeDark = darkSnapshot(battle);
   const prevLight = battle.light;
+  const echoPlayed=battle.echo?.uid===card.uid;
+  const echoNext=echoPlayed?echoSuccessor(battle.hand,card.uid):null;
   if (dark) battle.counters.darkPlays++;
   battle.hand.splice(idx, 1);
   battle.energy -= cost;
@@ -486,6 +519,7 @@ export function playCard(player, battle, card, target, events) {
       if (target.hp > 0) damageEnemy(player, battle, target, d.tideBalance + bonus, events, name, bonus);
     } else drawCards(battle, 1, events);
   }
+  if(d.expRight){battle.lightFromRight=true;note(events,"本回合右侧入光","Right-hand light for this turn");}
   if (d.draw) drawCards(battle, d.draw, events);
   if (d.reverseHand && battle.hand.length > 1) {
     battle.hand.reverse(); // UNO reverse: dark end swaps into the light
@@ -516,6 +550,27 @@ export function playCard(player, battle, card, target, events) {
   if (d.exhaust || d.type === "power") battle.exhaustPile.push(card);
   else battle.discardPile.push(card);
 
+  if(echoPlayed){
+    if(!dark){battle.echo=null;note(events,"亮面净化了回声","Light purified the echo");}
+    else {
+      if(battle.echo.movedTurn!==battle.turn){
+        const receiving=echoNext??battle.hand[0]?.uid??null;
+        echoMove(battle,receiving);battle.echo.movedTurn=battle.turn;
+        note(events,"回声留下新的标记","The echo moved");
+      } else if(d.exhaust||d.type==="power"){echoMove(battle,null);}
+      if(!battle.echo.reward){battle.echo.reward=true;battle.energy++;
+        drawCards(battle,1,events);note(events,"采录回声：+1 油，抽 1","Echo recorded: +1 Oil, draw 1");
+      }
+    }
+  }
+  if(d.expWire)battle.expWire=true;
+  else if(battle.expWire&&battle.expChain.hits<2){
+    const q=battle.expChain;
+    q.n=q.last&&(q.last.dark===dark||q.last.type===d.type)?q.n+1:1;
+    q.last={dark,type:d.type};
+    if(q.n===3){q.hits++;q.n=0;q.last=null;battle.energy+=2;drawCards(battle,1,events);
+      note(events,"电表倒转：+2 油，抽 1","Meter reversed: +2 Oil, draw 1");}
+  }
   checkWatch(battle, prevLight, events);
   resolveCrossings(player, battle, beforeDark, events);
   checkBattleEnd(player, battle, events);
@@ -544,6 +599,11 @@ export function runEnemyTurn(player, battle, events) {
     const decay = battle.relics.includes("nightStove") ? 1 : 2;
     battle.light = Math.max(0, battle.light - decay);
     events.push({ kind: "light", text: t("logLightGutter", { light: battle.light, tier: t("tier" + lightTier(battle.light)) }) });
+  }
+  if(battle.echo&&battle.hand.some(c=>c.uid===battle.echo.uid)){
+    player.hp=Math.max(0,player.hp-2);
+    events.push({kind:"hurt",who:"keeper",amount:2,text:tx("未净化的回声：失去 2 生命","Uncleared echo: lose 2 HP")});
+    if(checkBattleEnd(player,battle,events))return;
   }
   battle.discardPile.push(...battle.hand);
   battle.hand = [];

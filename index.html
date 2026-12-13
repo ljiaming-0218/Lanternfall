@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Lanternfall — Keeper of the Drowned Light</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="expedition.css">
 </head>
 <body>
 <div id="sea" aria-hidden="true">
@@ -92,6 +93,7 @@
      </div>
      <div class="title-right">
       <button id="btn-continue" class="big-btn hidden" type="button">Continue</button>
+      <div id="exp-title" class="expedition-entry"></div>
       <button id="btn-start" class="big-btn" type="button">Begin the Descent</button>
       <div id="daily-panel">
         <button id="btn-daily" class="big-btn daily-btn" type="button">Daily Challenge — official run</button>
@@ -111,7 +113,7 @@
     </div>
   </section>
 
-  <section id="screen-map" class="screen hidden">
+  <section id="screen-map" class="screen hidden"><div id="exp-root" hidden></div><div id="classic-map">
     <div class="panel map-panel">
       <h2><span id="map-title-text">The Drowned Tower</span> <span class="panel-note" id="map-note">— pick a glowing room; the Maw waits at the top</span></h2>
       <div id="map-board">
@@ -120,11 +122,11 @@
       </div>
       <div id="map-legend"></div>
     </div>
-  </section>
+  </div></section>
 
   <section id="screen-battle" class="screen hidden">
     <div id="battle-top">
-      <div id="battle-banner">Battle</div>
+      <div id="battle-banner">Battle</div><div id="exp-battle-info" hidden aria-live="polite"></div>
       <div id="turn-banner">Your turn</div>
     </div>
     <div id="light-bar" data-tier="lit" title="Lantern Light: light cards kindle it, it decays by 2 each turn. LIT (4-7) attacks +1, BLAZING (8-10) attacks +2; DIM first Skill +3 Block.">

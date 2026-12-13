@@ -1,0 +1,14 @@
+.expedition-entry{margin:12px 0 2px;display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
+.expedition-entry button{min-height:44px}
+#exp-root[hidden],#exp-panel[hidden]{display:none!important}
+.exp-strips{display:flex;gap:8px;justify-content:center;margin:8px auto;flex-wrap:wrap}
+.exp-strips span{border:1px solid #34515a;border-radius:7px;padding:5px 11px;color:#90aeb5}
+.exp-strips .now{color:#ffe4a2;background:#423622;border-color:#b58b4f}
+.exp-plot{position:relative;height:clamp(210px,53dvh,560px);min-height:224px;margin:12px auto;max-width:800px;width:96%;background:linear-gradient(160deg,#102d3b,#061920);border:1px solid #2c4c57;border-radius:15px;isolation:isolate}
+.exp-plot svg{position:absolute;inset:0;width:100%;height:100%;z-index:-1;overflow:visible}
+.exp-node{max-width:29%;position:absolute;transform:translate(-50%,-50%);color:#d8e4e6;border:1px solid #577883;border-radius:7px;background:#12303d;min-width:58px;min-height:37px;padding:4px 7px;font-size:clamp(10px,1.75vw,15px);line-height:1.15;cursor:pointer;white-space:nowrap}
+.exp-node:disabled{opacity:.68;cursor:default}.exp-node.ready{color:#ffd889;border-color:#e7b45b}.exp-node.is-current{border:2px solid #99e3dd;color:#c8fff9;opacity:1}.exp-node.done:not(.is-current){color:#99c6bc}.exp-legend{text-align:center;color:#b0d0d1;margin:4px 0;font-size:13px}
+.exp-advance{margin:2px auto 10px;display:block}.exp-choices{display:flex;justify-content:center;gap:12px;flex-wrap:wrap}.exp-choices button{max-width:330px;text-align:left;padding:12px;white-space:normal}.exp-choices small{display:block;color:#c4d5d4;margin-top:5px}
+.exp-flag{color:#f9ccf4;background:#59285f;border-radius:8px;padding:1px 4px;font-weight:bold;display:inline-block;margin:1px 3px}.exp-echo{outline:2px solid #da98e9;outline-offset:-2px}
+#exp-battle-info{font-size:13px;color:#f4d1ef;text-align:center;min-height:1em;line-height:1.3}
+@media (max-height:430px) and (orientation:landscape){.exp-plot{height:210px;min-height:210px;margin:5px auto}.exp-strips{margin:3px 0}.exp-strips span{padding:2px 7px}.exp-node{min-height:29px}.exp-legend{font-size:11px;line-height:1.15}}
