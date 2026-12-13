@@ -1,5 +1,7 @@
 # Lanternfall — Keeper of the Drowned Light
 
+[中文说明](README.zh-CN.md)
+
 《溺光守塔人》— a deep-sea roguelike deckbuilder. You are the keeper of a
 drowned lighthouse, climbing from the ocean floor toward the light.
 
@@ -21,6 +23,8 @@ python3 -m http.server 8000
   with randomized
   rooms, edges and layout — crossable branches, loop-back through
   cleared rooms, elites you can walk around, boss atop the third cabin
+- Seed-randomized starter deck: a fixed core plus flex cards dealt
+  by the run's light / dark / brine lean
 - Bilingual (中文 / English), playable on desktop and mobile landscape;
   cards can be clicked or dragged onto their target
 - The lantern's light window decides which cards in hand are lit: lit cards

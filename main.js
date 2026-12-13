@@ -289,7 +289,7 @@ function newRun(seed, deep = 0, opts = {}) {
   if (mod === "glassKeeper") hp -= 8;
   state.player = {
     hp, maxHp: hp, gold: 99, baseEnergy: mod === "glassKeeper" ? 4 : 3,
-    maxLightBonus: 0, deck: starterDeck(), relics: [],
+    maxLightBonus: 0, deck: starterDeck(state.rng), relics: [],
   };
   state.map = generateMap(state.rng);
   if (deep >= 2 || mod === "extraElite") { // one extra Elite on floor 4

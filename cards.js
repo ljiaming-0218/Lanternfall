@@ -278,11 +278,55 @@ export const RELIC_LIBRARY = {
   moonEye: { name: "Moon-Eater's Eye", icon: "eye", window: true, text: "When a card crosses from Dark into the Light, deal 5 damage to the weakest enemy." },
 };
 
-/** The ten cards every run begins with. */
-export function starterDeck() {
-  return ["lampStrike", "lampStrike", "lampStrike", "lampStrike",
+/** The ten cards a run begins with, randomized by seed: a fixed core
+ * (4 Lamp Strike + 3 Tide Guard, so every deck can fight and block) plus
+ * 3 flex slots dealt from the common pool. Each seed leans light, dark,
+ * brine or balanced, weighting the flex pool toward that flavour — the
+ * run's opening identity differs, but guardrails keep it playable:
+ * >=5 attacks, >=4 skills, at most one 2-cost card, no flex card x3.
+ * Called without an rng it returns the classic fixed deck (sim/tools). */
+export function starterDeck(rng) {
+  if (!rng) return ["lampStrike", "lampStrike", "lampStrike", "lampStrike",
     "tideGuard", "tideGuard", "tideGuard", "tideGuard", "flare", "flare"]
     .map((id) => makeCard(id));
+  const lean = ["light", "dark", "brine", "balanced"][Math.floor(rng() * 4)];
+  // Flex pool is deliberately the weaker commons (no 8+ damage/block, no
+  // 2-cost bombs): random starters tested +26pp win rate at full strength.
+  const commons = Object.entries(CARD_LIBRARY)
+    .filter(([, d]) => d.rarity === "common" && d.cost === 1
+      && (d.dmg || 0) * (d.hits || 1) <= 7 && (d.block || 0) <= 6 && !d.heal && !d.draw)
+    .map(([id]) => id);
+  const weight = (id) => {
+    const d = CARD_LIBRARY[id];
+    let w = 10;
+    if (lean === "light" && (d.light || 0) > 0) w += 14;
+    if (lean === "dark" && !(d.light > 0)) w += 10;
+    if (lean === "brine" && (d.brine || d.brineAll)) w += 22;
+    if (id === "flare") w += 6; // signature mark card stays common in starters
+    return w;
+  };
+  const pool = [...commons, "flare"];
+  const flex = [];
+  let guard = 0;
+  while (flex.length < 3 && guard++ < 400) {
+    const total = pool.reduce((a, id) => a + weight(id), 0);
+    let roll = rng() * total, pick = pool[0];
+    for (const id of pool) { roll -= weight(id); if (roll <= 0) { pick = id; break; } }
+    const d = CARD_LIBRARY[pick];
+    if (flex.filter((id) => id === pick).length >= 2) continue;
+    if (d.cost >= 2 && flex.some((id) => CARD_LIBRARY[id].cost >= 2)) continue;
+    // Reserve remaining slots so attack/skill floors stay reachable.
+    const left = 3 - flex.length - 1;
+    const attacks = 4 + flex.filter((id) => CARD_LIBRARY[id].type === "attack").length
+      + (d.type === "attack" ? 1 : 0);
+    const skills = 3 + flex.filter((id) => CARD_LIBRARY[id].type === "skill").length
+      + (d.type === "skill" ? 1 : 0);
+    if (attacks + left < 5 || skills + left < 4) continue;
+    flex.push(pick);
+  }
+  while (flex.length < 3) flex.push(flex.length % 2 ? "tideGuard" : "lampStrike");
+  return ["lampStrike", "lampStrike", "lampStrike", "lampStrike",
+    "tideGuard", "tideGuard", "tideGuard", ...flex].map((id) => makeCard(id));
 }
 
 let cardSerial = 1;
