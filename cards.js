@@ -226,6 +226,9 @@ export const CARD_LIBRARY = {
     tideBalance: 10, target: "enemy",
     plus: { tideBalance: 13, text: "If <b>LIT</b>: gain <b>13</b> Block and deal <b>13</b> damage. Otherwise, draw <b>1</b>." } },
 
+  // ---- boss junk (never drafted) ----
+  drownedJunk: { name: "Drowned Junk", cost: 1, type: "skill", rarity: "junk", icon: "fog", light: 0,
+    text: "Sodden wreckage. Does <b>nothing</b>. Exhaust.", exhaust: true },
 };
 
 /** Relics: passive treasures from elites, treasure rooms and the merchant. */
@@ -238,6 +241,17 @@ export const RELIC_LIBRARY = {
   luckyShell: { name: "Lucky Shell", icon: "shell", text: "Enemies drop 50% more gold." },
   ironLung: { name: "Iron Lung", icon: "lung", text: "+14 Max HP (and heal 14)." },
   stormGlass: { name: "Storm Glass", icon: "orb", text: "Start each battle with 1 Radiance." },
+  // ---- Light Window relics (meta-unlocked, see RELIC_UNLOCKS in main.js) ----
+  crackedLens: { name: "Cracked Lens", icon: "prism", window: true, text: "In DIM, the Light Window lights 1 extra card." },
+  brassDial: { name: "Brass Dial", icon: "clock", window: true, text: "Dial Lamp twice per turn instead of once." },
+  charredWick: { name: "Charred Wick", icon: "wick", window: true, text: "When a card crosses from Dark into the Light, gain 3 Block." },
+  abyssPrism: { name: "Abyss Prism", icon: "prism", window: true, text: "Dark-face Attacks apply 1 extra Brine." },
+  keeperWatch: { name: "Keeper's Watch", icon: "clock", window: true, text: "The first time each battle you enter BLAZING, draw 2 cards." },
+  sunkenOil: { name: "Sunken Oil Flask", icon: "flask", window: true, text: "Burning a card heals 5 HP." },
+  reverseCompass: { name: "Reverse Compass", icon: "spiral", window: true, text: "After Dial Lamp, the new leftmost card costs 1 less this turn." },
+  phosphorLamp: { name: "Phosphor Lamp", icon: "lantern", window: true, text: "Dark-face Attacks deal full damage. Battles start at 2 Lantern Light." },
+  nightStove: { name: "Night Stove", icon: "flame", window: true, text: "Lantern Light decays by 1 less each turn." },
+  moonEye: { name: "Moon-Eater's Eye", icon: "eye", window: true, text: "When a card crosses from Dark into the Light, deal 5 damage to the weakest enemy." },
 };
 
 /** The ten cards every run begins with. */
@@ -288,7 +302,7 @@ export function needsTarget(card) {
 export function draftChoices(rng, count, eliteBonus = false) {
   const pool = [];
   for (const [id, def] of Object.entries(CARD_LIBRARY)) {
-    if (def.rarity === "starter") continue;
+    if (def.rarity === "starter" || def.rarity === "junk") continue;
     const weight = def.rarity === "common" ? 10 : def.rarity === "uncommon" ? 6 : (eliteBonus ? 4 : 2);
     for (let i = 0; i < weight; i++) pool.push(id);
   }
@@ -311,10 +325,13 @@ export function shuffleInPlace(list, rng) {
 /** Small seeded RNG so a run seed fully determines map, drafts and enemy rolls. */
 export function makeRng(seed) {
   let s = seed >>> 0 || 1;
-  return function rng() {
+  const rng = function () {
     s ^= s << 13; s >>>= 0;
     s ^= s >> 17;
     s ^= s << 5; s >>>= 0;
     return s / 4294967296;
   };
+  rng.getState = () => s;
+  rng.setState = (v) => { s = (v >>> 0) || 1; };
+  return rng;
 }

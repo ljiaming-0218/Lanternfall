@@ -86,7 +86,14 @@
         <span id="rule-oil">◆ 3 oil a turn</span><span id="rule-draw">◆ draw 5 cards</span>
         <span id="rule-kindle">◆ kindle Lantern Light for +1/+2 attack</span><span id="rule-intents">◆ read enemy intents</span>
       </div>
+      <button id="btn-continue" class="big-btn hidden" type="button">Continue</button>
       <button id="btn-start" class="big-btn" type="button">Begin the Descent</button>
+      <div id="deep-select" aria-label="Deep dive difficulty">
+        <span id="deep-label">DEEP DIVE</span>
+        <div id="deep-buttons"></div>
+        <p id="deep-desc"></p>
+      </div>
+      <button id="btn-abandon" class="ghost-btn hidden" type="button">Abandon saved run</button>
       <p class="keys-line" id="title-keys">Mouse: click a card, then click a target &nbsp;·&nbsp;
         Keys: <kbd>1</kbd>–<kbd>9</kbd> play card, <kbd>←</kbd><kbd>→</kbd> aim,
         <kbd>Space</kbd> end turn, <kbd>D</kbd> deck, <kbd>M</kbd> map</p>
@@ -129,6 +136,10 @@
         <div id="keeper-status" class="status-row"></div>
       </div>
       <div id="enemy-zone"></div>
+    </div>
+    <div id="tutorial-banner" class="hidden" role="note">
+      <span id="tutorial-text"></span>
+      <button id="btn-skip-tutorial" type="button">Skip tutorial</button>
     </div>
     <div id="battle-log" aria-live="polite"></div>
     <div id="hand-tools">

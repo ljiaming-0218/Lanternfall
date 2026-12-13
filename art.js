@@ -229,6 +229,22 @@ const CREATURES = {
     <circle cx="138" cy="-5" r="2.8" fill="#cbbfa0"/><circle cx="147" cy="2" r="2.2" fill="#cbbfa0"/>
     <path d="M28 122 Q2 134 10 160 M172 122 Q198 134 190 160" stroke="#120b20" stroke-width="13" fill="none" stroke-linecap="round"/>
     ${SPOTS([[44, 84, 2.2], [156, 84, 2.2], [100, 36, 2], [66, 170, 1.9], [134, 170, 1.9]], "#c084fc")}`,
+  fallenKeeper: `<ellipse cx="100" cy="202" rx="62" ry="9" fill="rgba(0,0,0,.6)"/>
+    <circle cx="152" cy="150" r="46" fill="url(#halo)" opacity=".35"/>
+    <path d="M100 6 Q134 16 136 58 Q152 76 148 120 L158 200 Q100 214 44 200 L52 120 Q48 76 64 58 Q66 16 100 6Z" fill="#0a0d1c"/>
+    <path d="M100 6 Q134 16 136 58 Q152 76 148 120" fill="none" stroke="rgba(192,132,252,.6)" stroke-width="2.6"/>
+    <path d="M64 58 Q66 16 100 6" fill="none" stroke="rgba(94,234,212,.35)" stroke-width="2.2"/>
+    <ellipse cx="101" cy="56" rx="24" ry="29" fill="#01040a"/>
+    <path d="M76 52 Q80 24 101 22 Q122 24 126 52 Q114 38 101 38 Q88 38 76 52Z" fill="#12102a"/>
+    <circle cx="92" cy="57" r="3" fill="#c084fc"/><circle cx="111" cy="57" r="3" fill="#c084fc"/>
+    <path d="M88 76 Q101 70 114 76" stroke="#3b2a5e" stroke-width="3" fill="none"/>
+    <path d="M70 198 L78 104 Q101 92 124 104 L132 198 Q101 206 70 198Z" fill="#070a18" opacity=".9"/>
+    <path d="M124 112 Q150 118 154 138" stroke="#0d1026" stroke-width="13" fill="none" stroke-linecap="round"/>
+    <g opacity=".85"><path d="M146 136 Q154 124 162 136" stroke="#1c1408" stroke-width="3.4" fill="none"/>
+      <rect x="139" y="136" width="30" height="40" rx="7" fill="#151022" stroke="#241806" stroke-width="3.4"/>
+      <path d="M154 145c-3.4 4-3.4 8 0 11.4 3.4-3.4 3.4-7.4 0-11.4Z" fill="#8b7bb8"/>
+      <path d="M141 140l10 12M163 142l-9 14M145 172l8-10" stroke="rgba(192,132,252,.75)" stroke-width="2"/></g>
+    ${SPOTS([[66, 92, 2.2], [136, 88, 2], [84, 150, 1.8], [120, 164, 1.9]], "#c084fc")}`,
 };
 
 export function creatureSvg(artKey, boss = false) {

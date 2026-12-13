@@ -3,11 +3,11 @@
 // Functions mutate the battle state and return "events" the UI turns into
 // floating numbers, shakes and log lines. No DOM in here.
 
-import { cardDef, cardDisplayName, shuffleInPlace } from "./cards.js";
+import { cardDef, cardDisplayName, makeCard, shuffleInPlace } from "./cards.js";
 import { enemyDisplayName, intentHitDamage, moveDisplayLabel, rollIntent } from "./enemies.js";
 import { t } from "./i18n.js";
 
-export function newBattle(player, enemies, rng) {
+export function newBattle(player, enemies, rng, opts = {}) {
   const battle = {
     enemies, rng, turn: 1, busy: false, over: false, won: false,
     drawPile: shuffleInPlace([...player.deck], rng),
@@ -16,10 +16,14 @@ export function newBattle(player, enemies, rng) {
     block: player.relics.includes("coralArmor") ? 8 : 0,
     radiance: player.relics.includes("stormGlass") ? 1 : 0,
     ward: 0, storm: 0, weak: 0, vulnerable: 0,
-    light: 5, dimSkillUsed: false, // Lantern Light 0..10 — see lightTier/lightBonus below
-    cardsPlayed: 0,
-    // v3 core: Light Window + Burn. dialUsed resets each turn, burnUsed per battle.
-    dialUsed: false, burnUsed: false,
+    // Start light: 5 normally, Deep-3 starts at 3, Phosphor Lamp at 2.
+    light: player.relics.includes("phosphorLamp") ? 2 : (opts.deep >= 3 ? 3 : 5),
+    dimSkillUsed: false, // Lantern Light 0..10 — see lightTier/lightBonus below
+    cardsPlayed: 0, deep: opts.deep || 0, relics: [...player.relics],
+    // v3 core: Light Window + Burn. dialCount resets each turn, burnUsed per battle.
+    dialUsed: false, dialCount: 0, burnUsed: false,
+    watchUsed: false, crossedUids: new Set(),
+    counters: { dials: 0, burns: 0, crossings: 0, darkPlays: 0, blazing: 0 },
     // expansion state
     nextOil: 0, thorns: 0, searingHood: 0, hoodUsed: false, noonBeacon: false,
     trenchEcho: 0, salineMist: 0, retainBlock: 0, refractNext: false,
@@ -44,14 +48,16 @@ export function lightBonus(light) {
  *  - Power: costs 1 less Oil (min 0), Lantern Light -2.
  * Playing a card shifts the rest left; new draws enter at the far right.
  */
-export function litCount(light, handSize = Infinity) {
-  const n = light >= 8 ? Infinity : light >= 4 ? 3 : 1;
+export function litCount(light, handSize = Infinity, relics = []) {
+  let n = light >= 8 ? Infinity : light >= 4 ? 3 : 1;
+  if (light < 4 && relics.includes("crackedLens")) n += 1; // Cracked Lens: DIM lights 2
   return Math.min(n, handSize);
 }
+const litOf = (battle) => litCount(battle.light, Infinity, battle.relics || []);
 /** Is this hand card currently outside the Light Window? */
 export function isDarkCard(battle, card) {
   const idx = battle.hand.indexOf(card);
-  return idx >= 0 && idx >= litCount(battle.light);
+  return idx >= 0 && idx >= litOf(battle);
 }
 /** Oil cost right now (dark Powers are 1 cheaper). */
 export function effectiveCost(battle, card) {
@@ -60,31 +66,94 @@ export function effectiveCost(battle, card) {
     ? Math.max(0, d.cost - 1) : d.cost;
 }
 
-/** Dial the lamp (once per turn, free): leftmost hand card rotates to the right end. */
-export function rotateHand(battle, events) {
-  if (battle.over || battle.dialUsed || battle.hand.length < 2) return false;
+/** Snapshot which hand cards sit in the Dark (by uid) before an action. */
+function darkSnapshot(battle) {
+  const lit = litOf(battle);
+  return new Map(battle.hand.map((c, i) => [c.uid, i >= lit]));
+}
+/** Relic triggers for cards that crossed Dark -> Light during an action. */
+function resolveCrossings(player, battle, before, events) {
+  const lit = litOf(battle);
+  battle.hand.forEach((card, i) => {
+    if (before.get(card.uid) !== true || i >= lit) return;
+    if (battle.crossedUids.has(card.uid)) return;
+    battle.crossedUids.add(card.uid);
+    battle.counters.crossings++;
+    if (battle.relics.includes("charredWick")) {
+      battle.block += 3;
+      events.push({ kind: "block", who: "keeper", amount: 3, text: t("logCrossBlock") });
+    }
+    if (battle.relics.includes("moonEye")) {
+      const alive = battle.enemies.filter((e) => e.hp > 0);
+      if (alive.length) {
+        const tgt = alive.reduce((a, b) => (a.hp < b.hp ? a : b));
+        damageEnemy(player, battle, tgt, 5, events, t("logCrossEye"), 0);
+      }
+    }
+  });
+}
+/** Keeper's Watch: first entry into BLAZING each battle draws 2. */
+function checkWatch(battle, prevLight, events) {
+  if (prevLight < 8 && battle.light >= 8) {
+    battle.counters.blazing++;
+    if (battle.relics.includes("keeperWatch") && !battle.watchUsed) {
+      battle.watchUsed = true;
+      drawCards(battle, 2, events);
+      events.push({ kind: "info", text: t("logWatch") });
+    }
+  }
+}
+export function dialLimit(battle) {
+  return battle.relics && battle.relics.includes("brassDial") ? 2 : 1;
+}
+
+/** Dial the lamp (free, 1/turn; Brass Dial 2): leftmost hand card -> right end. */
+export function rotateHand(player, battle, events) {
+  // Back-compat: old callers passed (battle, events).
+  if (events === undefined) { events = battle; battle = player; player = null; }
+  if (battle.over || battle.dialCount >= dialLimit(battle) || battle.hand.length < 2) return false;
+  const before = darkSnapshot(battle);
   battle.hand.push(battle.hand.shift());
-  battle.dialUsed = true;
+  battle.dialCount++;
+  battle.dialUsed = battle.dialCount >= dialLimit(battle);
+  battle.counters.dials++;
+  if (battle.relics.includes("reverseCompass") && battle.hand[0]) {
+    const left = battle.hand[0];
+    left.tempCost = Math.max(0, cardDef(left).cost - 1);
+    events.push({ kind: "info", text: t("logCompass", { name: cardDisplayName(left) }) });
+  }
   events.push({ kind: "info", text: t("logDial") });
+  if (player) resolveCrossings(player, battle, before, events);
   return true;
 }
 
 /**
  * Burn a hand card (once per battle): permanently remove it from the run's
  * deck, gain 1 Oil, +2 Lantern Light, draw 1. Forbidden at 5 or fewer cards.
+ * Deep-4: burning costs 3 HP. Sunken Oil Flask: heal 5.
  */
 export function burnCard(player, battle, card, events) {
   const idx = battle.hand.indexOf(card);
   if (battle.over || battle.burnUsed || idx < 0 || player.deck.length <= 5) return false;
+  const before = darkSnapshot(battle);
+  const prevLight = battle.light;
   battle.hand.splice(idx, 1);
   const deckIdx = player.deck.indexOf(card);
   if (deckIdx >= 0) player.deck.splice(deckIdx, 1);
   battle.burnUsed = true;
+  battle.counters.burns++;
   battle.energy += 1;
   battle.light = Math.min(10, battle.light + 2);
   events.push({ kind: "burn", who: "keeper", amount: 2,
     text: t("logBurn", { name: cardDisplayName(card), n: player.deck.length }) });
+  if (battle.deep >= 4) {
+    player.hp = Math.max(1, player.hp - 3);
+    events.push({ kind: "hurt", who: "keeper", amount: 3, blocked: 0, text: t("logBurnDeep") });
+  }
+  if (battle.relics.includes("sunkenOil")) healKeeper(player, 5, events, t("logSunkenOil"));
   drawCards(battle, 1, events);
+  checkWatch(battle, prevLight, events);
+  resolveCrossings(player, battle, before, events);
   return true;
 }
 
@@ -98,7 +167,14 @@ export function cardLightGain(card) {
 
 export function startPlayerTurn(player, battle, events) {
   battle.block = Math.min(battle.retainBlock || 0, battle.block);
-  battle.dimSkillUsed = false; battle.hoodUsed = false; battle.dialUsed = false;
+  battle.dimSkillUsed = false; battle.hoodUsed = false;
+  battle.dialUsed = false; battle.dialCount = 0; battle.crossedUids = new Set();
+  for (const c of [...battle.hand, ...battle.discardPile]) delete c.tempCost;
+  // Fallen Keeper passive — Light Theft: steals 1 Lantern Light each turn.
+  if (battle.enemies.some((e) => e.id === "fallenKeeper" && e.hp > 0) && battle.turn > 1 && battle.light > 0) {
+    battle.light = Math.max(0, battle.light - 1);
+    events.push({ kind: "status", who: "keeper", text: t("logLightTheft", { light: battle.light }) });
+  }
   battle.energy = battle.maxEnergy + (player.relics.includes("brassKey") ? 1 : 0) + (battle.nextOil || 0);
   battle.nextOil = 0;
   if (battle.salineMist > 0) {
@@ -152,7 +228,8 @@ export function previewDamage(player, battle, card, enemy, alreadyLit = false, d
   if (battle.weak > 0) dmg = Math.floor(dmg * 0.75);
   if (enemy && enemy.vulnerable > 0) dmg = Math.floor(dmg * 1.5);
   // Dark-face Attack: direct damage halved (floor, minimum 1).
-  if (dark && d.type === "attack" && d.dmg) dmg = Math.max(1, Math.floor(dmg / 2));
+  if (dark && d.type === "attack" && d.dmg && !player.relics.includes("phosphorLamp"))
+    dmg = Math.max(1, Math.floor(dmg / 2));
   return Math.max(0, dmg);
 }
 
@@ -171,8 +248,14 @@ function damageEnemy(player, battle, enemy, rawAmount, events, source, bonus = 0
     enemy.brine = Math.floor(enemy.brine / 2);
     enemy.vulnerable = Math.floor(enemy.vulnerable / 2);
     enemy.weak = Math.floor(enemy.weak / 2);
-    battle.light = Math.max(0, battle.light - 4);
-    events.push({ kind: "status", who: enemy.uid, text: t("logBossPhase") });
+    if (battle.deep >= 5) enemy.block += 15;
+    if (enemy.id === "fallenKeeper") {
+      battle.light = 0; // Half-health: he snuffs your lamp out entirely.
+      events.push({ kind: "status", who: enemy.uid, text: t("logFallenPhase") });
+    } else {
+      battle.light = Math.max(0, battle.light - 4);
+      events.push({ kind: "status", who: enemy.uid, text: t("logBossPhase") });
+    }
   }
   return dealt;
 }
@@ -206,9 +289,12 @@ export function playCard(player, battle, card, target, events) {
   const idx = battle.hand.indexOf(card);
   // Light Window: zone is judged at the moment of play, before this card
   // kindles the lantern. Playing shifts the remaining hand left.
-  const dark = idx >= litCount(battle.light);
+  const dark = idx >= litOf(battle);
   const cost = dark && d.type === "power" ? Math.max(0, d.cost - 1) : d.cost;
   if (idx < 0 || battle.over || cost > battle.energy) return false;
+  const beforeDark = darkSnapshot(battle);
+  const prevLight = battle.light;
+  if (dark) battle.counters.darkPlays++;
   battle.hand.splice(idx, 1);
   battle.energy -= cost;
   battle.cardsPlayed++;
@@ -274,9 +360,9 @@ export function playCard(player, battle, card, target, events) {
           previewDamage(player, battle, card, enemy, true, dark), events, name, bonus);
         if (d.lifesteal) lifestealPool += dealt;
       }
-      // Dark-face Attack: +2 Brine, once per card per enemy (not per hit).
+      // Dark-face Attack: +2 Brine (+1 Abyss Prism), once per card per enemy.
       if (dark && d.type === "attack" && enemy.hp > 0) {
-        enemy.brine += 2;
+        enemy.brine += 2 + (battle.relics.includes("abyssPrism") ? 1 : 0);
         events.push({ kind: "status", who: enemy.uid,
           text: t("logDarkBrine", { name: enemyDisplayName(enemy) }) });
       }
@@ -387,6 +473,8 @@ export function playCard(player, battle, card, target, events) {
   if (d.exhaust || d.type === "power") battle.exhaustPile.push(card);
   else battle.discardPile.push(card);
 
+  checkWatch(battle, prevLight, events);
+  resolveCrossings(player, battle, beforeDark, events);
   checkBattleEnd(player, battle, events);
   return true;
 }
@@ -410,7 +498,8 @@ export function checkBattleEnd(player, battle, events) {
 export function runEnemyTurn(player, battle, events) {
   // The lamp gutters: Lantern Light decays by 2 at the end of your turn.
   if (battle.light > 0 && !battle.noonBeacon) {
-    battle.light = Math.max(0, battle.light - 2);
+    const decay = battle.relics.includes("nightStove") ? 1 : 2;
+    battle.light = Math.max(0, battle.light - decay);
     events.push({ kind: "light", text: t("logLightGutter", { light: battle.light, tier: t("tier" + lightTier(battle.light)) }) });
   }
   battle.discardPile.push(...battle.hand);
@@ -441,12 +530,20 @@ export function runEnemyTurn(player, battle, events) {
           if (battle.thorns > 0 && enemy.hp > 0)
             damageEnemy(player, battle, enemy, battle.thorns, events, t("logThorns"), 0);
         }
+        if (move.lightDrain) {
+          battle.light = Math.max(0, battle.light - move.lightDrain);
+          events.push({ kind: "status", who: "keeper", text: t("logLightDrain", { n: move.lightDrain, light: battle.light }) });
+        }
         if (move.brine && player.hp > 0) {
           events.push({ kind: "status", who: "keeper", text: t("logVenom") });
           player.hp = Math.max(0, player.hp - move.brine);
         }
       } else if (move.kind === "guard") {
         enemy.block += move.value;
+        if (move.junk) {
+          for (let j = 0; j < move.junk; j++) battle.discardPile.push(makeCard("drownedJunk"));
+          events.push({ kind: "status", who: "keeper", text: t("logJunk") });
+        }
         events.push({ kind: "block", who: enemy.uid, amount: move.value, text: t("logEnemyBlock", { name: enemyDisplayName(enemy), n: move.value }) });
       } else if (move.kind === "buff") {
         enemy.strength += move.strength || 0;

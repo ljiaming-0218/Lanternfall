@@ -8,7 +8,7 @@ import { CARD_LIBRARY, RELIC_LIBRARY, cardDef, cardDisplayName, draftChoices,
 import { enemyDisplayName, intentBadge, pickEncounter, spawnEnemy } from "./enemies.js";
 import { ROOM_TYPES, floorY, generateMap, reachableRooms, roomBlurb, roomLabel } from "./map.js";
 import { getLang, setLang, t } from "./i18n.js";
-import { burnCard, cardLightGain, checkBattleEnd, effectiveCost, healKeeper,
+import { burnCard, cardLightGain, checkBattleEnd, dialLimit, effectiveCost, healKeeper,
   isDarkCard, lightBonus, lightTier, litCount, newBattle, playCard,
   previewDamage, rotateHand, runEnemyTurn, startPlayerTurn } from "./battle.js";
 import { creatureSvg, iconSvg, keeperArt } from "./art.js";
@@ -23,19 +23,140 @@ const state = {
   selectedCard: null, aimedUid: null, soundOn: true, shop: null, burnMode: false,
   reward: null, stats: null, overlayPick: null,
   roomRender: null, roomData: null, endWon: false, overlayKind: null,
+  deep: 0, deepPick: 0, tutorial: false, battleFloor: 0, harvested: null,
 };
+
+/* ------------------------------------------------------- meta + save (P0) */
+const META_KEY = "lanternfall-meta-v1";
+const RUN_KEY = "lanternfall-run-v1";
+const RELIC_UNLOCKS = { // window relics unlock from lifetime meta stats
+  crackedLens: (m) => m.stats.battlesWon >= 1,
+  brassDial: (m) => m.stats.dials >= 3,
+  charredWick: (m) => m.stats.crossings >= 5,
+  abyssPrism: (m) => m.stats.darkPlays >= 5,
+  keeperWatch: (m) => m.stats.blazing >= 3,
+  sunkenOil: (m) => m.stats.burns >= 1,
+  reverseCompass: (m) => m.stats.dials >= 8,
+  phosphorLamp: (m) => m.stats.darkPlays >= 15,
+  nightStove: (m) => m.stats.battlesWon >= 5,
+  moonEye: (m) => m.stats.bossKills >= 1 || m.stats.crossings >= 20,
+};
+function defaultMeta() {
+  return { tutorialDone: false, dialHintSeen: false, burnHintSeen: false,
+    deepUnlocked: 0, deepBest: 0, unlockedRelics: [],
+    stats: { runs: 0, wins: 0, battlesWon: 0, bossKills: 0,
+      dials: 0, burns: 0, crossings: 0, darkPlays: 0, blazing: 0 } };
+}
+let meta = defaultMeta();
+function loadMeta() {
+  try {
+    const raw = localStorage.getItem(META_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      meta = { ...defaultMeta(), ...parsed,
+        stats: { ...defaultMeta().stats, ...(parsed.stats || {}) } };
+    }
+  } catch { /* private mode / corrupt: play with defaults */ }
+  refreshUnlocks(false);
+}
+function saveMeta() {
+  try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch { /* ignore */ }
+}
+function refreshUnlocks(announce = true) {
+  for (const [id, cond] of Object.entries(RELIC_UNLOCKS)) {
+    if (!meta.unlockedRelics.includes(id) && cond(meta)) {
+      meta.unlockedRelics.push(id);
+      if (announce) toast(t("unlockToast", { name: relicDisplayName(id) }));
+    }
+  }
+  saveMeta();
+}
+/** Merge battle counters (dials/burns/crossings/...) into lifetime meta. */
+function harvestCounters() {
+  const b = state.battle;
+  if (!b || !b.counters) return;
+  state.harvested = state.harvested || {};
+  for (const k of Object.keys(b.counters)) {
+    const delta = b.counters[k] - (state.harvested[k] || 0);
+    if (delta > 0) meta.stats[k] = (meta.stats[k] || 0) + delta;
+    state.harvested[k] = b.counters[k];
+  }
+  refreshUnlocks();
+}
+const serializeCard = (c) => ({ id: c.id, up: Boolean(c.up) });
+const reviveCard = (c) => makeCard(c.id, c.up);
+function saveRun(screen) {
+  if (!state.player || !state.map || state.screen === "title" || state.screen === "end") return;
+  try {
+    localStorage.setItem(RUN_KEY, JSON.stringify({
+      v: 1, screen, seed: state.seed, rngState: state.rng.getState ? state.rng.getState() : null,
+      deep: state.deep, player: { ...state.player, deck: state.player.deck.map(serializeCard) },
+      floors: state.map.floors, currentRoomId: state.currentRoomId,
+      visited: [...state.visited], stats: state.stats, battleKind: state.battleKind,
+      reward: state.reward ? { ...state.reward, choices: state.reward.choices.map(serializeCard) } : null,
+      roomData: state.roomData,
+      shop: state.shop ? { ...state.shop,
+        cards: state.shop.cards.map((i) => ({ ...i, card: serializeCard(i.card) })) } : null,
+    }));
+  } catch { /* storage full / private mode */ }
+}
+function loadRunSave() {
+  try {
+    const raw = localStorage.getItem(RUN_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch { return null; }
+}
+function clearRunSave() {
+  try { localStorage.removeItem(RUN_KEY); } catch { /* ignore */ }
+}
+function continueRun() {
+  const save = loadRunSave();
+  if (!save) return;
+  state.seed = save.seed;
+  state.rng = makeRng(save.seed);
+  if (save.rngState != null && state.rng.setState) state.rng.setState(save.rngState);
+  state.deep = save.deep || 0;
+  state.player = { ...save.player, deck: save.player.deck.map(reviveCard) };
+  state.map = { floors: save.floors,
+    nodes: new Map(save.floors.flat().map((n) => [n.id, n])) };
+  state.currentRoomId = save.currentRoomId;
+  state.visited = new Set(save.visited);
+  state.stats = save.stats;
+  state.battleKind = save.battleKind || "battle";
+  state.battle = null; state.tutorial = false; state.harvested = null;
+  state.roomData = save.roomData || null;
+  state.shop = save.shop ? { ...save.shop,
+    cards: save.shop.cards.map((i) => ({ ...i, card: reviveCard(i.card) })) } : null;
+  state.reward = save.reward ? { ...save.reward,
+    choices: save.reward.choices.map(reviveCard) } : null;
+  updateHud();
+  const node = state.currentRoomId ? state.map.nodes.get(state.currentRoomId) : null;
+  if (save.screen === "reward" && state.reward) renderReward();
+  else if (save.screen === "room" && node) {
+    if (node.type === "rest") renderRest();
+    else if (node.type === "shop") renderShop();
+    else if (node.type === "treasure") renderTreasure();
+    else renderMystery();
+  } else renderMap();
+}
 
 /* audio: procedural engine in audio.js (zero assets) */
 
 /* ------------------------------------------------------------------ setup */
-function newRun(seed) {
+function newRun(seed, deep = 0) {
   state.seed = seed;
+  state.deep = deep;
   state.rng = makeRng(seed);
+  const hp = deep >= 5 ? 56 : 64;
   state.player = {
-    hp: 64, maxHp: 64, gold: 99, baseEnergy: 3,
+    hp, maxHp: hp, gold: 99, baseEnergy: 3,
     deck: starterDeck(), relics: [],
   };
   state.map = generateMap(state.rng);
+  if (deep >= 2) { // one extra Elite on floor 4
+    const row = state.map.floors[4];
+    if (!row.some((n) => n.type === "elite")) row[0].type = "elite";
+  }
   state.currentRoomId = null;
   state.visited = new Set();
   state.battle = null;
@@ -58,7 +179,8 @@ function updateHud() {
   $("hud-floor").textContent = node
     ? `${t("ascent", { floor: node.floor + 1 })} · ${roomLabel(node.type)}`
     : t("floodedDoor");
-  $("hud-seed").textContent = t("seed", { seed: state.seed });
+  $("hud-seed").textContent = t("seed", { seed: state.seed })
+    + (state.deep > 0 ? ` · ${t("deepChip", { n: state.deep })}` : "");
   $("hud-relics").innerHTML = p.relics.map((id) =>
     `<span class="relic" title="${relicDisplayName(id)}: ${relicDisplayText(id)}">${iconSvg(RELIC_LIBRARY[id].icon)}</span>`).join("");
 }
@@ -107,6 +229,7 @@ function renderMap() {
     el.addEventListener("click", () => enterRoom(state.map.nodes.get(el.dataset.room)));
   }
   showScreen("map");
+  saveRun("map");
 }
 
 function enterRoom(node) {
@@ -134,21 +257,74 @@ function battleBannerText() {
 
 function startBattle(kind, floor) {
   state.battleKind = kind;
+  state.harvested = null;
   const ids = pickEncounter(state.rng, floor, kind);
   const scale = kind === "boss" ? 0 : Math.floor(floor * 1.8);
   const enemies = ids.map((id) => spawnEnemy(id, state.rng, scale));
-  for (const e of enemies) e.strength += kind === "elite" ? 1 : floor >= 6 ? 1 : 0;
-  state.battle = newBattle(state.player, enemies, state.rng);
+  for (const e of enemies) {
+    e.strength += kind === "elite" ? 1 : floor >= 6 ? 1 : 0;
+    // Deep dive scaling (cumulative): 1:+15% HP, 2:+12% dmg, 5:boss +25% HP.
+    const hpMult = kind === "boss" ? (state.deep >= 5 ? 1.25 : 1)
+      : (state.deep >= 1 ? 1.15 : 1);
+    if (hpMult !== 1) { e.maxHp = Math.round(e.maxHp * hpMult); e.hp = e.maxHp; }
+    if (state.deep >= 2) e.dmgMult = 1.12;
+  }
+  state.battle = newBattle(state.player, enemies, state.rng, { deep: state.deep });
   state.selectedCard = null;
   state.burnMode = false;
   const events = [];
   startPlayerTurn(state.player, state.battle, events);
   state.battleFloor = floor;
+  // First-battle tutorial (new players only; meta flag skips it forever):
+  // preset hand vs a 22 HP Lantern Guppy telegraphing 5 damage.
+  state.tutorial = !meta.tutorialDone && state.deep === 0 && kind === "battle"
+    && floor === 0 && state.stats.battlesWon === 0 && !state.sceneMode;
+  if (state.tutorial) {
+    const guppy = state.battle.enemies[0];
+    state.battle.enemies = [guppy];
+    guppy.id = "guppy"; guppy.name = "Lantern Guppy"; guppy.art = "guppy";
+    guppy.hp = guppy.maxHp = 22; guppy.block = 0; guppy.strength = 0;
+    guppy.intent = { kind: "attack", value: 5, label: "Nibble" };
+    guppy.lastMove = 0;
+    state.battle.light = 5; // LIT: 3 lit / 2 dark
+    state.battle.hand = ["tideGuard", "lampStrike", "tideGuard", "lampStrike", "lampStrike"]
+      .map((id) => makeCard(id));
+  }
+  document.body.classList.toggle("tutorial-battle", state.tutorial);
   $("battle-banner").textContent = battleBannerText();
-  // Guide line: first battle, first turn only; hidden after first card played.
-  setLog(state.stats.battlesWon === 0 && kind === "battle" ? t("battleHint") : "");
+  if (!meta.burnHintSeen && state.stats.battlesWon === 1 && kind === "battle") {
+    meta.burnHintSeen = true; saveMeta();
+    setLog(t("tutBurnHint"));
+  } else {
+    setLog(state.tutorial ? "" : (state.stats.battlesWon === 0 && kind === "battle" ? t("battleHint") : ""));
+  }
   showScreen("battle");
   renderBattle();
+}
+
+function tutorialStep() {
+  const b = state.battle;
+  if (!state.tutorial || !b || b.over) return -1;
+  if (b.turn > 1 || b.cardsPlayed >= 3) return 2;
+  return b.cardsPlayed === 0 ? 0 : 1;
+}
+function renderTutorial() {
+  const step = tutorialStep();
+  const banner = $("tutorial-banner");
+  banner.classList.toggle("hidden", step < 0);
+  if (step >= 0) {
+    $("tutorial-text").innerHTML = t("tutStep" + (step + 1));
+    $("btn-skip-tutorial").textContent = t("tutSkip");
+  }
+  document.body.classList.toggle("tutorial-battle", state.tutorial && step >= 0);
+  return step;
+}
+function endTutorial() {
+  state.tutorial = false;
+  meta.tutorialDone = true;
+  saveMeta();
+  document.body.classList.remove("tutorial-battle");
+  renderTutorial();
 }
 
 function setLog(html) {
@@ -222,15 +398,15 @@ function renderBattle() {
   hand.innerHTML = "";
   hand.classList.toggle("burn-mode", state.burnMode);
   const n = b.hand.length;
-  const lit = litCount(b.light, n);
+  const lit = litCount(b.light, n, b.relics);
   if (state._prevLit !== undefined && state._prevLit !== lit && !b.over) sfx.cross();
   state._prevLit = lit;
   $("zone-status").textContent = n === 0 ? ""
     : lit >= n ? `◆ ${t("zoneAllLit")} (${n})`
     : `◆ ${t("zoneLit")} ${lit} · ${t("zoneDark")} ${n - lit}`;
   const dialBtn = $("btn-dial");
-  dialBtn.disabled = b.busy || b.over || b.dialUsed || n < 2;
-  dialBtn.title = b.dialUsed ? t("dialUsed") : t("dialLampSub");
+  dialBtn.disabled = b.busy || b.over || b.dialCount >= dialLimit(b) || n < 2;
+  dialBtn.title = b.dialCount >= dialLimit(b) ? t("dialUsed") : t("dialLampSub");
   const burnBtn = $("btn-burn");
   burnBtn.disabled = b.busy || b.over || b.burnUsed || p.deck.length <= 5;
   burnBtn.classList.toggle("burn-active", state.burnMode);
@@ -245,7 +421,12 @@ function renderBattle() {
     }
     const dark = i >= lit;
     const el = cardElement(card, { keyIndex: i + 1, dark, battle: b });
+    el.dataset.uid = card.uid;
     el.classList.add(dark ? "dark-card" : "lit-card");
+    const step = tutorialStep();
+    if (step === 0 && dark) el.classList.add("tut-arrow");
+    if (step === 1 && i === 0) el.classList.add("tut-arrow");
+    if (step === 2 && !dark && card.id === "lampStrike") el.classList.add("tut-arrow");
     if (state.burnMode) el.classList.add("burn-target");
     const tilt = (i - (n - 1) / 2) * 1.5;
     el.style.transform = `rotate(${tilt}deg) translateY(${Math.abs(i - (n - 1) / 2) * 1.4}px)`;
@@ -253,9 +434,52 @@ function renderBattle() {
     if (!state.burnMode && effectiveCost(b, card) > b.energy) el.classList.add("unaffordable");
     if (state.selectedCard === card) el.classList.add("selected");
     el.addEventListener("click", () => clickHandCard(card));
+    // Cross-boundary preview: hover / touch highlights neighbours that
+    // would cross the light boundary if this card were played.
+    el.addEventListener("mouseenter", () => showCrossPreview(card));
+    el.addEventListener("mouseleave", clearCrossPreview);
+    el.addEventListener("touchstart", () => showCrossPreview(card), { passive: true });
     hand.appendChild(el);
   });
+  renderTutorial();
   updateHud();
+}
+
+/** Which hand cards would cross the light boundary if `card` were played? */
+function crossingUids(card) {
+  const b = state.battle;
+  const idx = b.hand.indexOf(card);
+  if (idx < 0) return [];
+  const d = cardDef(card);
+  const dark = idx >= litCount(b.light, Infinity, b.relics);
+  let light = Math.min(10, b.light + cardLightGain(card));
+  if (d.lightDelta) light = Math.max(0, Math.min(10, light + d.lightDelta));
+  if (d.coronaPer || d.blackoutPer) light = 0;
+  if (dark && d.type === "skill") light = Math.max(0, light - 1);
+  if (dark && d.type === "power") light = Math.max(0, light - 2);
+  const litBefore = litCount(b.light, Infinity, b.relics);
+  const litAfter = litCount(light, Infinity, b.relics);
+  const out = [];
+  let newIdx = 0;
+  b.hand.forEach((c, i) => {
+    if (i === idx) return;
+    const wasDark = i >= litBefore;
+    const willDark = newIdx >= litAfter;
+    if (wasDark !== willDark) out.push(c.uid);
+    newIdx++;
+  });
+  return out;
+}
+function showCrossPreview(card) {
+  clearCrossPreview();
+  for (const uid of crossingUids(card)) {
+    const el = document.querySelector(`#hand .card[data-uid="${uid}"]`);
+    if (el) { el.classList.add("cross-preview"); el.title = t("crossPreview"); }
+  }
+}
+function clearCrossPreview() {
+  for (const el of document.querySelectorAll("#hand .card.cross-preview"))
+    el.classList.remove("cross-preview");
 }
 
 /** Lantern Light bar + arena vignette: Dim closes the dark in, Blaze opens it. */
@@ -275,7 +499,7 @@ function renderLight(b) {
 /** Dark-face card text: the printed damage number is rewritten halved. */
 function darkCardText(card, d) {
   let text = d.displayText;
-  if (d.type === "attack" && d.dmg) {
+  if (d.type === "attack" && d.dmg && !(state.player && state.player.relics.includes("phosphorLamp"))) {
     text = text.replace(/<b>(\d+)<\/b>/, (m, num) =>
       `<s class="dark-orig">${num}</s> <b class="dark-num">${Math.max(1, Math.floor(Number(num) / 2))}</b>`);
   }
@@ -308,9 +532,10 @@ function doDial() {
   const b = state.battle;
   if (!b || b.busy || b.over || state.screen !== "battle") return;
   if (b.hand.length < 2) { toast(t("dialNeedCards")); return; }
-  if (b.dialUsed) { toast(t("dialUsed")); return; }
+  if (b.dialCount >= dialLimit(b)) { toast(t("dialUsed")); return; }
   const events = [];
-  if (rotateHand(b, events)) {
+  if (rotateHand(state.player, b, events)) {
+    harvestCounters();
     state.selectedCard = null;
     state.aimedUid = null;
     sfx.dial();
@@ -344,7 +569,8 @@ function doBurn(card) {
   const events = [];
   state.burnMode = false;
   if (burnCard(state.player, b, card, events)) {
-sfx.burn();
+    harvestCounters();
+    sfx.burn();
     presentEvents(events);
   }
   renderBattle();
@@ -382,6 +608,7 @@ function playSelectedOn(enemy, cardOverride = null) {
   if (!card || b.busy || b.over) return;
   const events = [];
   const ok = playCard(state.player, b, card, enemy, events);
+  if (ok) harvestCounters();
   state.selectedCard = null;
   state.aimedUid = null;
   if (!ok) { renderBattle(); return; }
@@ -408,7 +635,11 @@ function endTurn() {
       const startEvents = [];
       startPlayerTurn(state.player, b, startEvents);
       presentEvents(startEvents);
-      setLog("");
+      if (b.turn === 2 && !meta.dialHintSeen) {
+        meta.dialHintSeen = true; saveMeta();
+        setLog(t("tutDialHint"));
+        document.body.classList.remove("tutorial-battle"); // dial unlocks
+      } else setLog("");
     }
     renderBattle();
     afterBattleAction();
@@ -488,7 +719,8 @@ function floatNumber(event) {
 /* ---------------------------------------------------------------- reward */
 function randomUnownedRelic() {
   const owned = new Set(state.player.relics);
-  const pool = Object.keys(RELIC_LIBRARY).filter((id) => !owned.has(id));
+  const pool = Object.keys(RELIC_LIBRARY).filter((id) => !owned.has(id)
+    && (!RELIC_LIBRARY[id].window || meta.unlockedRelics.includes(id)));
   return pool.length ? pool[Math.floor(state.rng() * pool.length)] : null;
 }
 
@@ -503,7 +735,12 @@ function grantRelic(id) {
 function showReward() {
   const kind = state.battleKind;
   const p = state.player;
+  harvestCounters();
+  if (state.tutorial) endTutorial();
   state.stats.battlesWon++;
+  meta.stats.battlesWon++;
+  if (kind === "boss") meta.stats.bossKills++;
+  refreshUnlocks();
   if (kind === "elite") state.stats.elites++;
   if (p.relics.includes("pearlHeart")) {
     const events = [];
@@ -519,6 +756,7 @@ function showReward() {
   if (relicId) grantRelic(relicId);
   state.reward = { choices: draftChoices(state.rng, 3, kind === "elite"), gold, relicId, kind };
   renderReward();
+  saveRun("reward");
 }
 
 function renderReward() {
@@ -552,6 +790,7 @@ function renderReward() {
 
 /* ------------------------------------------------------------------ rooms */
 function roomShell(title, art, text) {
+  saveRun("room");
   $("room-title").textContent = title;
   $("room-art").innerHTML = iconSvg(art, "icon room-icon");
   $("room-text").innerHTML = text;
@@ -576,7 +815,7 @@ function leaveRoomButton(label = t("climbOn")) {
 function renderRest() {
   state.roomRender = renderRest;
   const p = state.player;
-  const heal = Math.floor(p.maxHp * 0.3);
+  const heal = Math.floor(p.maxHp * (state.deep >= 4 ? 0.22 : 0.3));
   roomShell(t("restTitle"), "lantern",
     t("restText", { hp: p.hp, maxHp: p.maxHp, n: p.deck.length }));
   roomOption("rest", t("restHeal", { n: heal }), t("restHealSub"),
@@ -596,11 +835,12 @@ function renderRest() {
   leaveRoomButton(t("skipRest"));
 }
 
+const shopPrice = (base) => Math.round(base * (state.deep >= 4 ? 1.2 : 1));
 function rollShopStock() {
-  const priceOf = (card) => ({ common: 45, uncommon: 70, rare: 115 }[CARD_LIBRARY[card.id].rarity] || 60);
+  const priceOf = (card) => shopPrice({ common: 45, uncommon: 70, rare: 115 }[CARD_LIBRARY[card.id].rarity] || 60);
   return {
     cards: draftChoices(state.rng, 3).map((card) => ({ card, price: priceOf(card), sold: false })),
-    relicId: randomUnownedRelic(), relicPrice: 150, relicSold: false,
+    relicId: randomUnownedRelic(), relicPrice: shopPrice(150), relicSold: false,
     removalUsed: false,
   };
 }
@@ -648,26 +888,26 @@ function renderShop() {
         renderShop();
       }, p.gold < shop.relicPrice);
   }
-  roomOption("scissors", t("removal"), t("removalSub"),
+  roomOption("scissors", t("removal").replace("75", String(shopPrice(75))), t("removalSub"),
     () => {
-      if (p.gold < 75) { toast(t("notGold")); return; }
+      if (p.gold < shopPrice(75)) { toast(t("notGold")); return; }
       openDeckOverlay(t("chooseRemove"), (card) => {
-        p.gold -= 75;
+        p.gold -= shopPrice(75);
         p.deck.splice(p.deck.indexOf(card), 1);
         shop.removalUsed = true;
         toast(t("removedToast", { name: cardDisplayName(card), n: p.deck.length }));
         closeOverlay();
         renderShop();
       });
-    }, shop.removalUsed || p.gold < 75);
-  roomOption("cup", t("tea"), t("teaSub"),
+    }, shop.removalUsed || p.gold < shopPrice(75));
+  roomOption("cup", t("tea").replace("40", String(shopPrice(40))), t("teaSub"),
     () => {
-      if (p.gold < 40) { toast(t("notGold")); return; }
-      p.gold -= 40;
+      if (p.gold < shopPrice(40)) { toast(t("notGold")); return; }
+      p.gold -= shopPrice(40);
       const events = [];
       healKeeper(p, 14, events, t("srcTea"));
       renderShop();
-    }, p.gold < 40 || p.hp >= p.maxHp);
+    }, p.gold < shopPrice(40) || p.hp >= p.maxHp);
   leaveRoomButton(t("leaveMerchant"));
   updateHud();
 }
@@ -726,6 +966,16 @@ function renderMystery() {
 /* -------------------------------------------------------------------- end */
 function showEnd(won) {
   state.endWon = won;
+  harvestCounters();
+  if (state.tutorial) endTutorial();
+  if (won) {
+    meta.stats.wins++;
+    meta.deepBest = Math.max(meta.deepBest, state.deep);
+    if (state.deep >= meta.deepUnlocked && meta.deepUnlocked < 5)
+      meta.deepUnlocked = state.deep + 1;
+  }
+  refreshUnlocks();
+  clearRunSave();
   const p = state.player;
   const s = state.stats;
   $("end-title").textContent = t(won ? "endWinTitle" : "endLoseTitle");
@@ -837,9 +1087,42 @@ document.addEventListener("keydown", (event) => {
 });
 
 function startFromTitle() {
-  newRun(Math.floor(Math.random() * 900000) + 100000);
+  meta.stats.runs++;
+  saveMeta();
+  clearRunSave();
+  newRun(Math.floor(Math.random() * 900000) + 100000, state.deepPick);
   renderMap();
   toast(t("chooseRoom"));
+}
+
+/** Title screen: Continue button + Deep Dive selector (0-5, meta-gated). */
+function renderTitle() {
+  const save = loadRunSave();
+  const cont = $("btn-continue");
+  cont.classList.toggle("hidden", !save);
+  $("btn-abandon").classList.toggle("hidden", !save);
+  $("btn-abandon").textContent = t("abandonRun");
+  if (save) {
+    const node = save.currentRoomId
+      ? save.floors.flat().find((n) => n.id === save.currentRoomId) : null;
+    cont.textContent = t("continueRun", { floor: node ? node.floor + 1 : 1,
+      hp: save.player.hp, maxHp: save.player.maxHp })
+      + (save.deep > 0 ? ` · ${t("deepChip", { n: save.deep })}` : "");
+  }
+  $("deep-label").textContent = t("deepLabel");
+  const wrap = $("deep-buttons");
+  wrap.innerHTML = "";
+  for (let d = 0; d <= 5; d++) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "deep-btn" + (state.deepPick === d ? " deep-active" : "");
+    btn.textContent = d === 0 ? t("deepNone") : `${d}`;
+    btn.disabled = d > meta.deepUnlocked;
+    btn.title = d > meta.deepUnlocked ? t("deepLocked", { n: d - 1 }) : t("deepDesc" + d);
+    btn.addEventListener("click", () => { state.deepPick = d; renderTitle(); });
+    wrap.appendChild(btn);
+  }
+  $("deep-desc").textContent = t("deepDesc" + state.deepPick);
 }
 
 function makeBubbles() {
@@ -873,6 +1156,38 @@ function makeBubbles() {
 /** ?scene=battle|map|reward|deck|boss jumps to a rich mid-run moment (for
  *  screenshots and quick testing). Without it, the title screen opens. */
 function setupScene(scene) {
+  if (scene === "tutorial") {
+    meta.tutorialDone = false;
+    newRun(20261213);
+    state.currentRoomId = state.map.floors[0][0].id;
+    state.visited.add(state.currentRoomId);
+    startBattle("battle", 0);
+    return;
+  }
+  if (scene === "fallen") {
+    newRun(20261213);
+    const p2 = state.player;
+    p2.hp = 52; p2.gold = 164;
+    p2.relics = ["charredWick", "moonEye", "crackedLens"];
+    p2.deck.push(makeCard("anchorDrop"), makeCard("prismLens"), makeCard("riptide"));
+    state.currentRoomId = state.map.floors[8][0].id;
+    state.visited.add(state.currentRoomId);
+    // Force the Fallen Keeper regardless of the boss coin flip.
+    startBattle("boss", 8);
+    const b2 = state.battle;
+    if (b2.enemies[0].id !== "fallenKeeper") {
+      const fallen = spawnEnemy("fallenKeeper", state.rng, 0);
+      b2.enemies = [fallen];
+    }
+    b2.enemies[0].hp = 121;
+    b2.enemies[0].intent = { kind: "attack", value: 14, lightDrain: 3, label: "Light-crushing blow" };
+    b2.hand = [makeCard("focusBeam"), makeCard("tideGuard", true), makeCard("lampStrike"),
+      makeCard("shadowRiposte"), makeCard("coronaFall")];
+    b2.block = 9; b2.energy = 3; b2.light = 6;
+    setLog(t("logLightTheft", { light: 6 }));
+    renderBattle();
+    return;
+  }
   newRun(20261213);
   const p = state.player;
   p.hp = 48; p.gold = 164;
@@ -933,6 +1248,9 @@ function setupScene(scene) {
 
 /* ------------------------------------------------------------------- boot */
 $("btn-start").addEventListener("click", startFromTitle);
+$("btn-continue").addEventListener("click", continueRun);
+$("btn-abandon").addEventListener("click", () => { clearRunSave(); renderTitle(); });
+$("btn-skip-tutorial").addEventListener("click", () => { endTutorial(); renderBattle(); });
 $("btn-again").addEventListener("click", startFromTitle);
 $("btn-endturn").addEventListener("click", endTurn);
 $("btn-dial").addEventListener("click", doDial);
@@ -1026,7 +1344,8 @@ function rerenderCurrent() {
     else if (state.overlayKind === "deck") openDeckOverlay();
     // "pick" overlays keep their callbacks; their cards re-render next open.
   }
-  if (state.screen === "map") renderMap();
+  if (state.screen === "title") renderTitle();
+  else if (state.screen === "map") renderMap();
   else if (state.screen === "battle" && state.battle) {
     $("battle-banner").textContent = battleBannerText();
     if (state.battle.turn <= 1 && !state.battle.over && state.battle.cardsPlayed === 0
@@ -1058,12 +1377,14 @@ $("btn-rotate-dismiss").addEventListener("click", () => {
 window.addEventListener("resize", updateRotateHint);
 window.addEventListener("orientationchange", updateRotateHint);
 makeBubbles();
+loadMeta();
+state.deepPick = Math.min(meta.deepUnlocked, 5);
 applyStaticI18n();
 updateRotateHint();
 newRun(20261213);
 const scene = new URLSearchParams(window.location.search).get("scene");
-if (scene) setupScene(scene);
-else showScreen("title");
+if (scene) { state.sceneMode = scene !== "tutorial"; setupScene(scene); }
+else { showScreen("title"); renderTitle(); }
 
 /* First gesture unlocks Web Audio + starts the deep-sea ambience. */
 for (const ev of ["pointerdown", "keydown", "touchstart"])

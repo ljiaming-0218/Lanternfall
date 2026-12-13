@@ -72,12 +72,19 @@ export const ENEMY_LIBRARY = {
       { kind: "debuff", weak: 2, vulnerable: 1, label: "Eclipse gaze" },
       { kind: "attack", value: 22, label: "SWALLOW THE LIGHT", charge: true },
     ] },
+  fallenKeeper: { name: "The Fallen Keeper", hp: [185, 185], art: "fallenKeeper", tier: 4, boss: true,
+    moves: [
+      { kind: "attack", value: 14, lightDrain: 3, label: "Light-crushing blow" },
+      { kind: "guard", value: 12, junk: 1, label: "Dark-fog seal" },
+      { kind: "attack", value: 6, hits: 3, label: "Lamp-shattering flurry" },
+      { kind: "attack", value: 12, label: "Drowned lantern swing" },
+    ] },
 };
 
 /** Encounter tables by depth: early rooms are gentle, deep rooms bite. */
 export function pickEncounter(rng, depth, kind) {
   const pick = (ids) => ids[Math.floor(rng() * ids.length)];
-  if (kind === "boss") return ["maw"];
+  if (kind === "boss") return [rng() < 0.5 ? "maw" : "fallenKeeper"];
   if (kind === "elite") return [pick(["hermit", "siren"])];
   if (depth <= 1) return [pick(["guppy", "crab"]), pick(["guppy", "jelly"])];
   if (depth <= 3) {
@@ -131,7 +138,7 @@ export function rollIntent(enemy, rng) {
 export function intentHitDamage(enemy) {
   const m = enemy.intent;
   if (!m || m.kind !== "attack") return 0;
-  let dmg = m.value + enemy.strength;
+  let dmg = Math.round((m.value + enemy.strength) * (enemy.dmgMult || 1));
   if (enemy.weak > 0) dmg = Math.floor(dmg * 0.75);
   return Math.max(0, dmg);
 }
@@ -143,10 +150,11 @@ export function intentBadge(enemy) {
   switch (m.kind) {
     case "attack": {
       const hits = m.hits || 1;
-      return { icon: "swords", text: hits > 1 ? `${intentHitDamage(enemy)}×${hits}` : `${intentHitDamage(enemy)}`,
+      return { icon: "swords", text: (hits > 1 ? `${intentHitDamage(enemy)}×${hits}` : `${intentHitDamage(enemy)}`)
+          + (m.lightDrain ? ` ◆-${m.lightDrain}` : ""),
         label: moveDisplayLabel(m.label), cls: "" };
     }
-    case "guard": return { icon: "shield", text: `${m.value}`, label: moveDisplayLabel(m.label), cls: "guard" };
+    case "guard": return { icon: "shield", text: `${m.value}` + (m.junk ? " +🂠".replace("🂠","") + t("intentJunk") : ""), label: moveDisplayLabel(m.label), cls: "guard" };
     case "buff": return { icon: "up", text: m.strength ? t("intentStr", { n: m.strength }) : "", label: moveDisplayLabel(m.label), cls: "buff" };
     case "debuff": return { icon: "spiral", text: t("intentDebuff"), label: moveDisplayLabel(m.label), cls: "buff" };
     case "heal": return { icon: "heart", text: `+${m.value}`, label: moveDisplayLabel(m.label), cls: "guard" };
