@@ -68,14 +68,17 @@
     <button id="btn-map" type="button">Map <kbd>M</kbd></button>
     <button id="btn-sound" type="button">Sound</button>
     <button id="btn-help" type="button">? Help <kbd>H</kbd></button>
+    <button id="btn-codex" type="button">Codex</button>
   </nav>
 </header>
 
 <main id="stage">
   <section id="screen-title" class="screen">
     <div class="title-card">
+     <div class="title-left">
       <div class="title-lamp" aria-hidden="true"><span></span></div>
       <h1>LANTERNFALL</h1>
+      <p class="version-line" id="title-version">v1.0.0</p>
       <p class="tagline" id="title-tagline">The lighthouse sank a hundred years ago. Its lamp still burns
         on the ocean floor — and everything in the dark wants it out.</p>
       <p class="howto" id="title-howto">You are the Keeper. Climb the drowned tower room by room:
@@ -86,6 +89,8 @@
         <span id="rule-oil">◆ 3 oil a turn</span><span id="rule-draw">◆ draw 5 cards</span>
         <span id="rule-kindle">◆ kindle Lantern Light for +1/+2 attack</span><span id="rule-intents">◆ read enemy intents</span>
       </div>
+     </div>
+     <div class="title-right">
       <button id="btn-continue" class="big-btn hidden" type="button">Continue</button>
       <button id="btn-start" class="big-btn" type="button">Begin the Descent</button>
       <div id="daily-panel">
@@ -102,6 +107,7 @@
       <p class="keys-line" id="title-keys">Mouse: click a card, then click a target &nbsp;·&nbsp;
         Keys: <kbd>1</kbd>–<kbd>9</kbd> play card, <kbd>←</kbd><kbd>→</kbd> aim,
         <kbd>Space</kbd> end turn, <kbd>D</kbd> deck, <kbd>M</kbd> map</p>
+     </div>
     </div>
   </section>
 

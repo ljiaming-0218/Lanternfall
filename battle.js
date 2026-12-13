@@ -94,6 +94,8 @@ function resolveCrossings(player, battle, before, events) {
       }
     }
   });
+  // Crossings can kill the last enemy (Moon Eye on Shift/Burn): settle now.
+  checkBattleEnd(player, battle, events);
 }
 /** Keeper's Watch: first entry into BLAZING each battle draws 2. */
 function checkWatch(battle, prevLight, events) {
@@ -200,6 +202,7 @@ export function startPlayerTurn(player, battle, events) {
   }
   const drawCount = 5 + (player.relics.includes("tideClock") ? 1 : 0);
   drawCards(battle, drawCount, events);
+  checkBattleEnd(player, battle, events); // storm zap may end it
 }
 
 export function drawCards(battle, count, events) {
@@ -229,6 +232,9 @@ export function previewDamage(player, battle, card, enemy, alreadyLit = false, d
   let dmg = base + battle.radiance + lightBonus(litLight)
     + (player.relics.includes("sharkTooth") ? 1 : 0);
   if (d.brineBonus && enemy && enemy.brine > 0) dmg += d.brineBonus;
+  if (d.needleBonus && enemy?.intent
+      && (enemy.intent.interruptible || enemy.intent.windupNext || enemy.intent.kind === "charge"))
+    dmg += d.needleBonus;
   if (battle.refractNext && d.type === "attack") dmg *= 2;
   if (d.execute && enemy && enemy.hp * 2 <= enemy.maxHp) dmg *= 2;
   if (battle.weak > 0) dmg = Math.floor(dmg * 0.75);
@@ -377,6 +383,21 @@ export function playCard(player, battle, card, target, events) {
       }
     }
   }
+  // v1.1 Dark-face interrupt: the first dark single-target direct attack
+  // that connects with a winding-up elite downgrades its telegraphed heavy
+  // (once only). Fully blocked still counts; AoE and Brine do not.
+  if (dark && d.type === "attack" && d.dmg && !d.all && target && target.hp > 0
+      && target.intent?.interruptible && !target.intent.interrupted) {
+    const m = target.intent;
+    const fmt = (v, h) => (h > 1 ? `${v}×${h}` : `${v}`);
+    const before = fmt(m.value, m.hits || 1);
+    m.value = m.interruptible.value;
+    m.hits = m.interruptible.hits;
+    m.interrupted = true;
+    events.push({ kind: "status", who: target.uid,
+      text: t("logInterrupt", { name: enemyDisplayName(target),
+        label: moveDisplayLabel(m.label), before, after: fmt(m.value, m.hits) }) });
+  }
   if (d.dmg && d.type === "attack" && battle.refractNext) battle.refractNext = false;
   if (d.coronaPer) battle.light = 0;
   if (d.blazingMarkAll && battle.light >= 8) for (const e of alive()) e.vulnerable += d.blazingMarkAll;
@@ -385,6 +406,10 @@ export function playCard(player, battle, card, target, events) {
     if (d.brine) { target.brine += d.brine; events.push({ kind: "status", who: target.uid, text: t("logBrineGain", { name: enemyDisplayName(target), n: d.brine }) }); }
     if (d.vulnerable) { target.vulnerable += d.vulnerable; events.push({ kind: "status", who: target.uid, text: t("logGlowmarked", { name: enemyDisplayName(target) }) }); }
     if (d.weak) { const w = d.weak + (d.dimWeakBonus && wasDim ? d.dimWeakBonus : 0); target.weak += w; events.push({ kind: "status", who: target.uid, text: t("logDimmed", { name: enemyDisplayName(target) }) }); }
+    if (d.needleWeak && (target.intent?.interruptible || target.intent?.windupNext || target.intent?.kind === "charge")) {
+      target.weak += d.needleWeak;
+      events.push({ kind: "status", who: target.uid, text: t("logNeedle", { name: enemyDisplayName(target) }) });
+    }
   }
   if (d.brineAll) for (const e of alive()) { e.brine += d.brineAll; }
   if (d.brineAll) events.push({ kind: "status", text: t("logBrineAll", { n: d.brineAll }) });
@@ -462,6 +487,10 @@ export function playCard(player, battle, card, target, events) {
     } else drawCards(battle, 1, events);
   }
   if (d.draw) drawCards(battle, d.draw, events);
+  if (d.reverseHand && battle.hand.length > 1) {
+    battle.hand.reverse(); // UNO reverse: dark end swaps into the light
+    events.push({ kind: "info", text: t("logReverseHand") });
+  }
   if (d.discardRandom && battle.hand.length) {
     const i = Math.floor(battle.rng() * battle.hand.length);
     const [gone] = battle.hand.splice(i, 1);
@@ -476,6 +505,11 @@ export function playCard(player, battle, card, target, events) {
     back.tempCost = Math.max(0, cardDef(back).cost - 1);
     battle.hand.push(back);
     events.push({ kind: "info", text: t("logSalvage", { name: cardDisplayName(back) }) });
+  }
+  if (d.hookBack && battle.discardPile.length) {
+    const back = battle.discardPile.pop();
+    battle.hand.push(back);
+    events.push({ kind: "info", text: t("logHookBack", { name: cardDisplayName(back) }) });
   }
   delete card.tempCost;
 
@@ -554,6 +588,7 @@ export function runEnemyTurn(player, battle, events) {
           events.push({ kind: "status", who: "keeper", text: t("logJunk") });
         }
         events.push({ kind: "block", who: enemy.uid, amount: move.value, text: t("logEnemyBlock", { name: enemyDisplayName(enemy), n: move.value }) });
+        if (move.windupNext) events.push({ kind: "status", who: enemy.uid, text: t("logWindup", { name: enemyDisplayName(enemy), label: moveDisplayLabel(move.windupNext) }) });
       } else if (move.kind === "buff") {
         enemy.strength += move.strength || 0;
         enemy.block += move.guard || 0;
@@ -565,6 +600,7 @@ export function runEnemyTurn(player, battle, events) {
       } else if (move.kind === "heal") {
         enemy.hp = Math.min(enemy.maxHp, enemy.hp + move.value);
         events.push({ kind: "heal", who: enemy.uid, amount: move.value, text: t("logEnemyHeal", { name: enemyDisplayName(enemy), n: move.value }) });
+        if (move.windupNext) events.push({ kind: "status", who: enemy.uid, text: t("logWindup", { name: enemyDisplayName(enemy), label: moveDisplayLabel(move.windupNext) }) });
       } else if (move.kind === "charge") {
         events.push({ kind: "status", who: enemy.uid, text: t("logEnemyCharge", { name: enemyDisplayName(enemy), label: moveDisplayLabel(move.label) }) });
       }

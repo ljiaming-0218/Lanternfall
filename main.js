@@ -5,8 +5,8 @@
 import { CARD_LIBRARY, RELIC_LIBRARY, cardDef, cardDisplayName, draftChoices,
   makeCard, makeRng, needsTarget, relicDisplayName, relicDisplayText,
   starterDeck } from "./cards.js";
-import { enemyDisplayName, intentBadge, pickEncounter, spawnEnemy } from "./enemies.js";
-import { ROOM_TYPES, floorY, generateMap, reachableRooms, roomBlurb, roomLabel } from "./map.js";
+import { ENEMY_LIBRARY, enemyDisplayName, intentBadge, pickEncounter, spawnEnemy } from "./enemies.js";
+import { ROOM_TYPES, actOf, floorY, generateMap, reachableRooms, roomBlurb, roomLabel } from "./map.js";
 import { getLang, setLang, t } from "./i18n.js";
 import { burnCard, cardLightGain, checkBattleEnd, dialLimit, effectiveCost, healKeeper,
   isDarkCard, lightBonus, lightTier, litCount, newBattle, playCard,
@@ -120,8 +120,9 @@ const RELIC_UNLOCKS = { // window relics unlock from lifetime meta stats
 };
 function defaultMeta() {
   return { tutorialDone: false, dialHintSeen: false, burnHintSeen: false,
-    deepUnlocked: 0, deepBest: 0, unlockedRelics: [],
-    stats: { runs: 0, wins: 0, battlesWon: 0, bossKills: 0,
+    deepUnlocked: 0, deepBest: 0, unlockedRelics: [], honors: [],
+    codex: { cards: [], enemies: [] },
+    stats: { runs: 0, wins: 0, battlesWon: 0, bossKills: 0, elitesKilled: 0,
       dials: 0, burns: 0, crossings: 0, darkPlays: 0, blazing: 0 } };
 }
 let meta = defaultMeta();
@@ -131,10 +132,13 @@ function loadMeta() {
     if (raw) {
       const parsed = JSON.parse(raw);
       meta = { ...defaultMeta(), ...parsed,
+        codex: { cards: [], enemies: [], ...(parsed.codex || {}) },
+        honors: parsed.honors || [],
         stats: { ...defaultMeta().stats, ...(parsed.stats || {}) } };
     }
   } catch { /* private mode / corrupt: play with defaults */ }
   refreshUnlocks(false);
+  refreshHonors(false);
 }
 function saveMeta() {
   try { localStorage.setItem(META_KEY, JSON.stringify(meta)); } catch { /* ignore */ }
@@ -148,6 +152,25 @@ function refreshUnlocks(announce = true) {
   }
   saveMeta();
 }
+const HONORS = [
+  { id: "firstWin", icon: "lantern", cond: (m) => m.stats.wins >= 1 },
+  { id: "eliteHunter", icon: "swords", cond: (m) => (m.stats.elitesKilled || 0) >= 3 },
+  { id: "darkWalker", icon: "moon", cond: (m) => m.stats.darkPlays >= 20 },
+];
+function refreshHonors(announce = true) {
+  for (const h of HONORS) {
+    if (!meta.honors.includes(h.id) && h.cond(meta)) {
+      meta.honors.push(h.id);
+      if (announce) toast(t("honorToast", { name: t("honor" + h.id[0].toUpperCase() + h.id.slice(1)) }));
+    }
+  }
+  saveMeta();
+}
+function codexSee(kind, ids) {
+  let changed = false;
+  for (const id of ids) if (!meta.codex[kind].includes(id)) { meta.codex[kind].push(id); changed = true; }
+  if (changed) saveMeta();
+}
 /** Merge battle counters (dials/burns/crossings/...) into lifetime meta. */
 function harvestCounters() {
   const b = state.battle;
@@ -159,6 +182,7 @@ function harvestCounters() {
     state.harvested[k] = b.counters[k];
   }
   refreshUnlocks();
+  refreshHonors();
 }
 const serializeCard = (c) => ({ id: c.id, up: Boolean(c.up) });
 const reviveCard = (c) => makeCard(c.id, c.up);
@@ -273,7 +297,7 @@ function updateHud() {
   $("hud-gold").textContent = `◉ ${p.gold}`;
   const node = state.currentRoomId ? state.map.nodes.get(state.currentRoomId) : null;
   $("hud-floor").textContent = node
-    ? `${t("ascent", { floor: node.floor + 1 })} · ${roomLabel(node.type)}`
+    ? `${getLang() === "zh" ? `第${actOf(node.floor)}段` : `Act ${actOf(node.floor)}`} · ${t("ascent", { floor: node.floor + 1 })} · ${roomLabel(node.type)}`
     : t("floodedDoor");
   $("hud-seed").textContent = state.daily
     ? t("dailyChip", { date: state.daily.dateKey, modifier: modifierName(state.daily.modifier) })
@@ -284,6 +308,37 @@ function updateHud() {
 }
 
 let toastTimer = null;
+
+/* Single-tap large card preview (shop / reward / deck): tap card -> big
+   readable card, confirm via the action button, tap backdrop to close. */
+function openCardZoom(card, { actionLabel = null, onAction = null, disabled = false } = {}) {
+  closeCardZoom();
+  const back = document.createElement("div");
+  back.id = "card-zoom";
+  const box = document.createElement("div");
+  box.className = "card-zoom-box";
+  const el = cardElement(card);
+  el.classList.add("card-zoom-card");
+  box.appendChild(el);
+  if (actionLabel) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "big-btn card-zoom-action";
+    btn.textContent = actionLabel;
+    btn.disabled = disabled;
+    btn.addEventListener("click", () => { closeCardZoom(); if (onAction) onAction(); });
+    box.appendChild(btn);
+  }
+  const hint = document.createElement("p");
+  hint.className = "card-zoom-hint";
+  hint.textContent = getLang() === "zh" ? "点空白处关闭" : "Tap outside to close";
+  box.appendChild(hint);
+  back.appendChild(box);
+  back.addEventListener("click", (ev) => { if (ev.target === back) closeCardZoom(); });
+  document.body.appendChild(back);
+}
+function closeCardZoom() { document.getElementById("card-zoom")?.remove(); }
+
 function toast(message) {
   const el = $("toast");
   el.textContent = message;
@@ -304,6 +359,9 @@ function mapBoardHtml(interactive) {
         `x2="${up.x}%" y2="${floorY(up.floor)}%"></line>`;
     }
   }
+  for (const gate of [4, 9]) { const y = (floorY(gate) + floorY(gate + 1)) / 2;
+    lines += `<line class="act-line" x1="4%" y1="${y}%" x2="96%" y2="${y}%"></line>` +
+      `<text class="act-label" x="5%" y="${y - 0.6}%">${getLang() === "zh" ? `第${actOf(gate + 1)}段` : `ACT ${actOf(gate + 1)}`}</text>`; }
   let nodes = "";
   for (const node of state.map.nodes.values()) {
     const room = ROOM_TYPES[node.type];
@@ -362,10 +420,11 @@ function startBattle(kind, floor) {
     ? dailyStream(`battle:${state.currentRoomId || `${kind}${floor}`}`) : state.rng;
   const ids = state.daily && kind === "boss" ? [state.daily.bossId]
     : pickEncounter(rng, floor, kind);
-  const scale = kind === "boss" ? 0 : Math.floor(floor * 1.8);
+  const scale = kind === "boss" ? 0 : Math.floor(floor * 1.2); // 15 floors: gentler per-floor HP
   const enemies = ids.map((id) => spawnEnemy(id, rng, scale));
+  codexSee("enemies", ids);
   for (const e of enemies) {
-    e.strength += kind === "elite" ? 1 : floor >= 6 ? 1 : 0;
+    e.strength += kind === "elite" ? 1 : floor >= 10 ? 1 : 0;
     // Deep dive scaling (cumulative): 1:+10% HP (boss excluded),
     // 2:+10% dmg (floor), 5:boss +18% HP.
     const hpMult = kind === "boss" ? (state.deep >= 5 ? 1.18 : 1)
@@ -466,7 +525,15 @@ function renderBattle() {
   const zone = $("enemy-zone");
   zone.innerHTML = "";
   for (const enemy of b.enemies) {
-    const badge = intentBadge(enemy, b.light);
+    // Preview must match settlement: light gutters at end of turn (so a
+    // Fallen Keeper dimValue can trigger) and Glow-mark ticks down first.
+    const decay = b.noonBeacon ? 0 : (b.relics.includes("nightStove") ? 1 : 2);
+    // v1.1: selecting (or touch-previewing) a dark single-target attack
+    // previews the interrupt downgrade on the enemy badge (14→9 / 6×3→6×2).
+    const selCard = state.selectedCard || b.hand.find((c) => c.uid === state.touchPreviewUid) || null;
+    const selDef = selCard ? cardDef(selCard) : null;
+    const previewInterrupt = Boolean(selCard && selDef && selDef.type === "attack" && selDef.dmg && !selDef.all && isDarkCard(b, selCard));
+    const badge = intentBadge(enemy, Math.max(0, b.light - decay), b.vulnerable > 1 ? 1 : 0, previewInterrupt);
     const el = document.createElement("div");
     el.className = "enemy" + (enemy.boss ? " boss-enemy" : "") + (enemy.hp <= 0 ? " dead" : "");
     el.dataset.uid = enemy.uid;
@@ -543,7 +610,7 @@ function renderBattle() {
     if (!state.burnMode && effectiveCost(b, card) > b.energy) el.classList.add("unaffordable");
     if (state.selectedCard === card) el.classList.add("selected");
     if (state.touchPreviewUid === card.uid) el.classList.add("touch-preview");
-    el.addEventListener("pointerdown", (ev) => { state.lastPointerType = ev.pointerType; });
+    attachCardDrag(el, card);
     el.addEventListener("touchstart", () => { state.lastPointerType = "touch"; }, { passive: true });
     el.addEventListener("click", (ev) => clickHandCard(card, ev));
     // Cross-boundary preview: hover / touch highlights neighbours that
@@ -630,10 +697,21 @@ function darkCardText(card, d, battle = null) {
   return text;
 }
 
+function lightCardText(card, d, battle = null) {
+  let text = d.displayText;
+  const b = battle || state.battle;
+  if (b && d.type === "attack" && d.dmg && !d.coronaPer && !d.riposte && !d.blazingDmg) {
+    const litLight = Math.min(b.maxLight || 10, b.light + cardLightGain(card));
+    const bonus = lightBonus(litLight) + (b.radiance || 0)
+      + (state.player && state.player.relics.includes("sharkTooth") ? 1 : 0);
+    if (bonus > 0) text = text.replace(/<b>(\d+)<\/b>/, (m, num) => `<b>${num}+${bonus}</b>`);
+  }
+  return text;
+}
 function cardElement(card, { keyIndex = null, dark = false, battle = null } = {}) {
   const d = cardDef(card);
   const el = document.createElement("div");
-  el.className = `card ${d.type} card-${card.id} ${d.rarity === "rare" ? "rare" : ""} ${card.up ? "upgraded" : ""}`;
+  el.className = `card ${d.type} card-${card.id} ${d.rarity === "rare" ? "rare" : ""} ${card.up ? "upgraded" : ""} ${battle && effectiveCost(battle, card) > battle.energy ? "unaffordable" : ""}`;
   const effCost = battle ? effectiveCost(battle, card) : d.cost;
   const costHtml = dark && effCost < d.cost
     ? `<s class="dark-orig">${d.cost}</s>${effCost}` : `${effCost}`;
@@ -646,7 +724,7 @@ function cardElement(card, { keyIndex = null, dark = false, battle = null } = {}
     <div class="card-name">${cardDisplayName(card)}</div>
     <div class="card-art">${iconSvg(d.icon, "icon card-icon")}</div>
     <div class="card-type">${t("type" + d.type[0].toUpperCase() + d.type.slice(1))} · ${t("rarity" + d.rarity[0].toUpperCase() + d.rarity.slice(1))}</div>
-    <div class="card-text">${dark ? darkCardText(card, d, battle) : d.displayText}</div>
+    <div class="card-text">${dark ? darkCardText(card, d, battle) : lightCardText(card, d, battle)}</div>
     <div class="card-foot">${darkTag}${cardLightGain(card) ? `<span class="light-tag">${t("lightTag", { n: cardLightGain(card) })}</span>` : ""}${d.exhaust ? `<span class="exhaust-tag">${t("exhaustTag")}</span>` : ""}</div>
     <div class="tap-again-hint">${t("tapAgainPlay")}</div>`;
   return el;
@@ -666,6 +744,7 @@ function doDial() {
     sfx.dial();
     presentEvents(events);
     renderBattle();
+    afterBattleAction(); // Moon Eye crossing may have won the battle
   }
 }
 
@@ -703,13 +782,78 @@ function doBurn(card) {
   afterBattleAction();
 }
 
+
+/* Drag-to-play (mouse + touch): drag a hand card onto an enemy (targeted
+   cards) or up into the arena (untargeted cards) and release to play.
+   Click / two-tap flow is unchanged; a real drag suppresses the click. */
+let suppressClickUntil = 0;
+function attachCardDrag(el, card) {
+  el.addEventListener("pointerdown", (ev) => {
+    state.lastPointerType = ev.pointerType;
+    const b = state.battle;
+    if (!b || b.busy || b.over || state.burnMode) return;
+    if (effectiveCost(b, card) > b.energy) return;
+    if (ev.pointerType === "mouse" && ev.button !== 0) return;
+    const startX = ev.clientX, startY = ev.clientY;
+    const handTop = $("hand").getBoundingClientRect().top;
+    let dragging = false, hoverEnemy = null;
+    const move = (e) => {
+      const dx = e.clientX - startX, dy = e.clientY - startY;
+      if (!dragging && Math.hypot(dx, dy) < 14) return;
+      if (!dragging) {
+        dragging = true;
+        el.classList.add("dragging");
+        document.body.classList.add("dragging-card");
+        showCrossPreview(card);
+        for (const en of document.querySelectorAll("#enemy-zone .enemy:not(.dead)"))
+          en.classList.add("drag-targetable");
+        sfx.select();
+      }
+      el.style.transform = `translate(${dx}px, ${dy - 26}px) rotate(0deg) scale(1.12)`;
+      const under = document.elementFromPoint(e.clientX, e.clientY);
+      const enEl = under && under.closest ? under.closest("#enemy-zone .enemy:not(.dead)") : null;
+      if (enEl !== hoverEnemy) {
+        hoverEnemy?.classList.remove("drag-hover");
+        hoverEnemy = enEl;
+        hoverEnemy?.classList.add("drag-hover");
+      }
+    };
+    const up = (e) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      if (!dragging) return;
+      suppressClickUntil = Date.now() + 350;
+      document.body.classList.remove("dragging-card");
+      for (const en of document.querySelectorAll(".drag-targetable,.drag-hover"))
+        en.classList.remove("drag-targetable", "drag-hover");
+      clearCrossPreview();
+      const b2 = state.battle;
+      if (!b2 || b2.busy || b2.over || !b2.hand.includes(card)) { renderBattle(); return; }
+      state.touchPreviewUid = null;
+      if (needsTarget(card)) {
+        const enemy = hoverEnemy && b2.enemies.find((x) => String(x.uid) === hoverEnemy.dataset.uid && x.hp > 0);
+        if (enemy) { state.selectedCard = card; playSelectedOn(enemy); return; }
+        renderBattle(); return; // dropped elsewhere: snap back
+      }
+      if (e.clientY < handTop - 24) { state.selectedCard = null; playSelectedOn(null, card); return; }
+      renderBattle();
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  });
+}
+
 function clickHandCard(card, ev = null) {
+  if (Date.now() < suppressClickUntil) return;
   const b = state.battle;
   if (!b || b.busy || b.over) return;
   if (state.burnMode) { state.touchPreviewUid = null; doBurn(card); return; }
   // Mobile two-step tap: first tap enlarges the card to read it (+ cross
   // preview), second tap on the same card plays / selects it. Desktop
   // (fine pointer / keyboard, ev null) keeps one-click play.
+  if (effectiveCost(b, card) > b.energy) { state.touchPreviewUid = null; toast(t("notOil", { name: cardDisplayName(card), cost: effectiveCost(b, card) })); sfx.error(); renderBattle(); return; }
   const coarse = (window.matchMedia && window.matchMedia("(hover: none)").matches)
     || (ev && ev.pointerType === "touch") || state.lastPointerType === "touch"
     || window.innerWidth <= 900; // phone-size viewport (incl. landscape)
@@ -889,7 +1033,7 @@ function showReward() {
   meta.stats.battlesWon++;
   if (kind === "boss") meta.stats.bossKills++;
   refreshUnlocks();
-  if (kind === "elite") state.stats.elites++;
+  if (kind === "elite") { state.stats.elites++; meta.stats.elitesKilled = (meta.stats.elitesKilled || 0) + 1; refreshHonors(); }
   if (p.relics.includes("pearlHeart")) {
     const events = [];
     healKeeper(p, 4, events, t("srcPearlHeart"));
@@ -905,6 +1049,7 @@ function showReward() {
   const relicId = kind === "elite" ? randomUnownedRelic(rng) : null;
   if (relicId) grantRelic(relicId);
   state.reward = { choices: draftChoices(rng, 3, kind === "elite"), gold, relicId, kind };
+  codexSee("cards", state.reward.choices.map((c) => c.id));
   renderReward();
   saveRun("reward");
 }
@@ -925,13 +1070,16 @@ function renderReward() {
   row.innerHTML = "";
   for (const card of state.reward.choices) {
     const el = cardElement(card);
-    el.addEventListener("click", () => {
-      p.deck.push(card);
-      state.stats.cardsDrafted++;
-      sfx.coin();
-      toast(t("cardAdded", { name: cardDisplayName(card), n: p.deck.length }));
-      renderMap();
-    });
+    el.addEventListener("click", () => openCardZoom(card, {
+      actionLabel: getLang() === "zh" ? "选这张牌" : "Take this card",
+      onAction: () => {
+        p.deck.push(card);
+        state.stats.cardsDrafted++;
+        sfx.coin();
+        toast(t("cardAdded", { name: cardDisplayName(card), n: p.deck.length }));
+        renderMap();
+      },
+    }));
     row.appendChild(el);
   }
   showScreen("reward");
@@ -940,6 +1088,7 @@ function renderReward() {
 
 /* ------------------------------------------------------------------ rooms */
 function roomShell(title, art, text) {
+  document.querySelector(".room-panel")?.classList.remove("shop-panel");
   saveRun("room");
   $("room-title").textContent = title;
   $("room-art").innerHTML = iconSvg(art, "icon room-icon");
@@ -948,18 +1097,18 @@ function roomShell(title, art, text) {
   showScreen("room");
 }
 
-function roomOption(icon, title, sub, onClick, disabled = false) {
+function roomOption(icon, title, sub, onClick, disabled = false, target = null) {
   const btn = document.createElement("button");
   btn.className = "room-option";
   btn.disabled = disabled;
   btn.innerHTML = `<span class="opt-icon">${iconSvg(icon, "icon opt-svg")}</span><span><b>${title}</b><small>${sub}</small></span>`;
   btn.addEventListener("click", onClick);
-  $("room-options").appendChild(btn);
+  (target || $("room-options")).appendChild(btn);
   return btn;
 }
 
-function leaveRoomButton(label = t("climbOn")) {
-  roomOption("ladder", label, t("returnMap"), () => renderMap());
+function leaveRoomButton(label = t("climbOn"), target = null) {
+  roomOption("ladder", label, t("returnMap"), () => renderMap(), false, target);
 }
 
 function renderRest() {
@@ -989,10 +1138,10 @@ const shopPrice = (base) => Math.round(base * (state.deep >= 4 ? 1.15 : 1));
 function rollShopStock() {
   const rng = state.daily
     ? dailyStream(`shop:${state.currentRoomId || "shop"}`) : state.rng;
-  const priceOf = (card) => shopPrice({ common: 45, uncommon: 70, rare: 115 }[CARD_LIBRARY[card.id].rarity] || 60);
+  const priceOf = (card) => Math.min(GOLD_CAP, shopPrice({ common: 45, uncommon: 70, rare: 115 }[CARD_LIBRARY[card.id].rarity] || 60));
   return {
     cards: draftChoices(rng, 3).map((card) => ({ card, price: priceOf(card), sold: false })),
-    relicId: randomUnownedRelic(rng), relicPrice: shopPrice(150), relicSold: false,
+    relicId: randomUnownedRelic(rng), relicPrice: Math.min(GOLD_CAP, shopPrice(100)), relicSold: false,
     removalUsed: false,
   };
 }
@@ -1001,25 +1150,37 @@ function renderShop() {
   state.roomRender = renderShop;
   const p = state.player;
   const shop = state.shop;
+  if (shop.relicPrice > GOLD_CAP) shop.relicPrice = Math.min(GOLD_CAP, shopPrice(100)); // old saves: 150 > cap
   roomShell(t("shopTitle"), "divingBell", t("shopText", { gold: p.gold }));
+  document.querySelector(".room-panel")?.classList.add("shop-panel");
+  const layout = document.createElement("div");
+  layout.className = "shop-layout";
   const grid = document.createElement("div");
   grid.className = "shop-cards";
+  const services = document.createElement("div");
+  services.className = "shop-services";
+  layout.append(grid, services);
+  $("room-options").appendChild(layout);
   for (const item of shop.cards) {
     const wrap = document.createElement("div");
     wrap.className = "shop-item";
     const el = cardElement(item.card);
     if (item.sold) el.style.opacity = "0.3";
-    el.addEventListener("click", () => {
-      if (item.sold) return;
-      if (p.gold < item.price) { toast(t("notGold")); return; }
-      p.gold -= item.price;
-      item.sold = true;
-      p.deck.push(item.card);
-      state.stats.cardsDrafted++;
-      sfx.coin();
-      toast(t("boughtToast", { name: cardDisplayName(item.card), n: p.deck.length }));
-      renderShop();
-    });
+    el.addEventListener("click", () => openCardZoom(item.card, {
+      actionLabel: item.sold ? t("sold")
+        : (getLang() === "zh" ? `购买 · ◉ ${item.price}` : `Buy · ◉ ${item.price}`),
+      disabled: item.sold || p.gold < item.price,
+      onAction: () => {
+        if (item.sold || p.gold < item.price) { toast(t("notGold")); return; }
+        p.gold -= item.price;
+        item.sold = true;
+        p.deck.push(item.card);
+        state.stats.cardsDrafted++;
+        sfx.coin();
+        toast(t("boughtToast", { name: cardDisplayName(item.card), n: p.deck.length }));
+        renderShop();
+      },
+    }));
     wrap.appendChild(el);
     const tag = document.createElement("div");
     tag.className = "price-tag";
@@ -1027,7 +1188,6 @@ function renderShop() {
     wrap.appendChild(tag);
     grid.appendChild(wrap);
   }
-  $("room-options").appendChild(grid);
   if (shop.relicId && !shop.relicSold) {
     const relic = RELIC_LIBRARY[shop.relicId];
     roomOption(relic.icon, t("relicOffer", { name: relicDisplayName(shop.relicId), price: shop.relicPrice }), relicDisplayText(shop.relicId),
@@ -1038,7 +1198,7 @@ function renderShop() {
         grantRelic(shop.relicId);
         sfx.coin();
         renderShop();
-      }, p.gold < shop.relicPrice);
+      }, p.gold < shop.relicPrice, services);
   }
   roomOption("scissors", t("removal").replace("75", String(shopPrice(75))), t("removalSub"),
     () => {
@@ -1053,7 +1213,7 @@ function renderShop() {
         closeOverlay();
         renderShop();
       });
-    }, shop.removalUsed || p.gold < shopPrice(75) || p.deck.length <= 5);
+    }, shop.removalUsed || p.gold < shopPrice(75) || p.deck.length <= 5, services);
   roomOption("cup", t("tea").replace("40", String(shopPrice(40))), t("teaSub"),
     () => {
       if (p.gold < shopPrice(40)) { toast(t("notGold")); return; }
@@ -1061,8 +1221,8 @@ function renderShop() {
       const events = [];
       healKeeper(p, 14, events, t("srcTea"));
       renderShop();
-    }, p.gold < shopPrice(40) || p.hp >= p.maxHp);
-  leaveRoomButton(t("leaveMerchant"));
+    }, p.gold < shopPrice(40) || p.hp >= p.maxHp, services);
+  leaveRoomButton(t("leaveMerchant"), services);
   updateHud();
 }
 
@@ -1118,6 +1278,16 @@ const COST_EVENTS = [
       const rare = draftChoices(eventRng("Brine"), 1, true)[0];
       p.deck.push(rare); state.stats.cardsDrafted++;
       const events = []; healKeeper(p, 10, events, t("evBrineTitle")); } },
+  { key: "Damp", icon: "wick",
+    can: (p) => p.gold >= 30,
+    apply: (p) => { p.gold -= 30; p.maxLightBonus = (p.maxLightBonus || 0) + 1;
+      const events = []; healKeeper(p, 14, events, t("evDampTitle")); } },
+  { key: "Supply", icon: "chest",
+    can: (p) => p.hp > 6,
+    apply: (p) => { p.hp -= 6; state.stats.goldEarned += gainGold(p, 70);
+      const card = draftChoices(eventRng("Supply"), 1, true)[0];
+      p.deck.push(card); state.stats.cardsDrafted++;
+      codexSee("cards", [card.id]); } },
   { key: "Tithe", icon: "shell",
     can: (p) => p.gold >= 50,
     apply: (p) => { p.gold -= 50; p.maxHp += 8;
@@ -1160,7 +1330,7 @@ function renderMystery() {
 function computeDailyResult(won) {
   const p = state.player;
   const node = state.currentRoomId ? state.map.nodes.get(state.currentRoomId) : null;
-  const floor = won ? 9 : (node ? node.floor + 1 : 1);
+  const floor = won ? 15 : (node ? node.floor + 1 : 1);
   const elapsedMs = currentElapsedMs();
   const speed = won ? Math.max(0, 300 - Math.floor(elapsedMs / 5000)) : 0;
   const noBurn = won && !(state.stats.burns > 0) ? 150 : 0;
@@ -1295,6 +1465,7 @@ function showEnd(won) {
         meta.deepUnlocked = state.deep + 1;
     }
     refreshUnlocks();
+    refreshHonors();
     clearRunSave();
     if (state.daily) {
       state.dailyResult = computeDailyResult(won);
@@ -1335,6 +1506,9 @@ function openDeckOverlay(title, onPick = null, filter = null) {
     if (onPick && (!filter || filter(card))) {
       el.style.cursor = "pointer";
       el.addEventListener("click", () => onPick(card));
+    } else if (!onPick) {
+      el.style.cursor = "pointer";
+      el.addEventListener("click", () => openCardZoom(card));
     }
     grid.appendChild(el);
   }
@@ -1368,7 +1542,8 @@ function aimStep(dir) {
 document.addEventListener("keydown", (event) => {
   const overlayOpen = !$("overlay").classList.contains("hidden");
   if (event.key === "Escape") {
-    if (overlayOpen) closeOverlay();
+    if (document.getElementById("card-zoom")) closeCardZoom();
+    else if (overlayOpen) closeOverlay();
     else if (state.burnMode) { state.burnMode = false; setLog(""); renderBattle(); }
     else if (state.selectedCard) { state.selectedCard = null; state.aimedUid = null; renderBattle(); }
     return;
@@ -1461,6 +1636,7 @@ function renderTitle() {
       ? t("dailyBestStreak", { best: dailyMeta.dailyBest, streak: dailyMeta.streak })
       : t("dailyNoBest", { streak: dailyMeta.streak }));
   $("deep-label").textContent = t("deepLabel");
+  $("btn-codex").textContent = t("codexBtn");
   const wrap = $("deep-buttons");
   wrap.innerHTML = "";
   for (let d = 0; d <= 5; d++) {
@@ -1511,13 +1687,13 @@ function setupScene(scene) {
     const info = dailyInfoFor();
     newRun(info.seed, 0, { daily: { ...info, official: true } });
     const won = scene === "daily-end";
-    state.currentRoomId = state.map.floors[won ? 8 : 5][0].id;
+    state.currentRoomId = state.map.floors[won ? 14 : 5][0].id;
     state.visited.add(state.currentRoomId);
     state.player.hp = won ? 38 : 0;
     state.player.gold = 87;
     state.player.relics = ["charredWick", "crackedLens"];
     state.stats = { battlesWon: won ? 8 : 5, cardsDrafted: 6, goldEarned: 214,
-      rooms: won ? 9 : 6, elites: 1, turns: 34, burns: 0 };
+      rooms: won ? 15 : 6, elites: 1, turns: 34, burns: 0 };
     state.elapsedBeforeMs = 8 * 60000 + 24000; // 8:24 -> speed 200
     state.runStartedAt = Date.now();
     showEnd(won);
@@ -1529,6 +1705,15 @@ function setupScene(scene) {
     state.currentRoomId = state.map.floors[0][0].id;
     state.visited.add(state.currentRoomId);
     startBattle("battle", 0);
+    return;
+  }
+  if (scene === "shop") {
+    newRun(20261213);
+    state.player.gold = 120;
+    state.currentRoomId = state.map.floors[3][0].id;
+    state.visited.add(state.currentRoomId);
+    state.shop = rollShopStock();
+    renderShop();
     return;
   }
   if (scene === "event") {
@@ -1546,10 +1731,10 @@ function setupScene(scene) {
     p2.hp = 52; p2.gold = 120;
     p2.relics = ["charredWick", "moonEye", "crackedLens"];
     p2.deck.push(makeCard("anchorDrop"), makeCard("prismLens"), makeCard("riptide"));
-    state.currentRoomId = state.map.floors[8][0].id;
+    state.currentRoomId = state.map.floors[14][0].id;
     state.visited.add(state.currentRoomId);
     // Force the Fallen Keeper regardless of the boss coin flip.
-    startBattle("boss", 8);
+    startBattle("boss", 14);
     const b2 = state.battle;
     if (b2.enemies[0].id !== "fallenKeeper") {
       const fallen = spawnEnemy("fallenKeeper", state.rng, 0);
@@ -1579,9 +1764,9 @@ function setupScene(scene) {
     return;
   }
   if (scene === "boss") {
-    state.currentRoomId = state.map.floors[8][0].id;
+    state.currentRoomId = state.map.floors[14][0].id;
     state.visited.add(state.currentRoomId);
-    startBattle("boss", 8);
+    startBattle("boss", 14);
     const b = state.battle;
     b.enemies[0].hp = 134;
     b.enemies[0].brine = 4;
@@ -1622,8 +1807,32 @@ function setupScene(scene) {
   if (scene === "deck") openDeckOverlay();
 }
 
+/** 潮痕图鉴: honors + cards seen + creatures met (meta-persisted). */
+function openCodex() {
+  const cardIds = Object.keys(CARD_LIBRARY).filter((id) => CARD_LIBRARY[id].rarity !== "junk");
+  const enemyIds = Object.keys(ENEMY_LIBRARY);
+  const honorHtml = HONORS.map((h) => {
+    const got = meta.honors.includes(h.id);
+    const key = "honor" + h.id[0].toUpperCase() + h.id.slice(1);
+    return `<div class="codex-honor${got ? " got" : ""}">${iconSvg(h.icon, "icon")}
+      <div><b>${got ? t(key) : t("codexLocked")}</b><small>${t(key + "Desc")}</small></div></div>`;
+  }).join("");
+  const cardHtml = cardIds.map((id) => meta.codex.cards.includes(id)
+    ? `<span class="codex-chip">${cardDisplayName(makeCard(id))}</span>`
+    : `<span class="codex-chip locked">${t("codexLocked")}</span>`).join("");
+  const enemyHtml = enemyIds.map((id) => meta.codex.enemies.includes(id)
+    ? `<span class="codex-chip">${enemyDisplayName({ id, name: ENEMY_LIBRARY[id].name })}</span>`
+    : `<span class="codex-chip locked">${t("codexLocked")}</span>`).join("");
+  openOverlay(t("codexTitle"),
+    `<h3>${t("codexHonors")} ${meta.honors.length}/${HONORS.length}</h3><div class="codex-honors">${honorHtml}</div>` +
+    `<h3>${t("codexCards", { n: meta.codex.cards.filter((id) => cardIds.includes(id)).length, total: cardIds.length })}</h3><div class="codex-chips">${cardHtml}</div>` +
+    `<h3>${t("codexEnemies", { n: meta.codex.enemies.length, total: enemyIds.length })}</h3><div class="codex-chips">${enemyHtml}</div>`,
+    "codex");
+}
+
 /* ------------------------------------------------------------------- boot */
 $("btn-start").addEventListener("click", startFromTitle);
+$("btn-codex").addEventListener("click", openCodex);
 $("btn-daily").addEventListener("click", startDaily);
 $("btn-copy-report").addEventListener("click", copyDailyReport);
 $("btn-continue").addEventListener("click", continueRun);
@@ -1636,6 +1845,7 @@ $("btn-back-menu").addEventListener("click", () => {
   state.daily = null; state.dailyResult = null; state.dailyMetaSnapshot = null;
   showScreen("title"); renderTitle();
 });
+document.addEventListener("pointerdown", (e) => { if (state.touchPreviewUid && !e.target.closest("#hand .card")) { state.touchPreviewUid = null; renderBattle(); } });
 $("btn-endturn").addEventListener("click", endTurn);
 $("btn-dial").addEventListener("click", doDial);
 $("btn-burn").addEventListener("click", toggleBurnMode);

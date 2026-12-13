@@ -21,7 +21,8 @@ export function roomBlurb(type) {
   return getLang() === "zh" ? (roomZh(type)?.blurb || ROOM_TYPES[type].blurb) : ROOM_TYPES[type].blurb;
 }
 
-export const MAP_FLOORS = 9; // floors 0..8, floor 8 is the boss alone
+export const MAP_FLOORS = 15; // 3 acts x 5 floors (0-4 / 5-9 / 10-14), floor 14 boss
+export const actOf = (floor) => Math.min(3, Math.floor(floor / 5) + 1);
 
 /**
  * Generate one run's map. Each floor holds 2-3 rooms; edges connect every room
@@ -49,10 +50,14 @@ export function generateMap(rng) {
   }
   // Fixed beats so every run has a shape: learn, shop, breathe, boss.
   floors[0].forEach((n) => { n.type = "battle"; });
+  // Act beats: shop mid-act, treasure + rest at each act gate, boss rest.
   floors[3][0].type = "shop";
-  floors[5][floors[5].length - 1].type = "treasure";
+  floors[4][floors[4].length - 1].type = "treasure";
+  floors[8][0].type = "shop";
+  floors[9][0].type = "rest";
+  floors[12][0].type = "shop";
   floors[MAP_FLOORS - 2].forEach((n) => { n.type = n.slot === 0 ? "rest" : (rng() < 0.5 ? "rest" : "shop"); });
-  if (!floors.flat().some((n) => n.type === "elite")) floors[6][0].type = "elite";
+  for (const f of [6, 11]) if (!floors[f].some((n) => n.type === "elite")) floors[f][0].type = "elite";
 
   // Wire edges upward: nearest neighbours, every upper room reachable.
   for (let f = 0; f < MAP_FLOORS - 1; f++) {
@@ -77,6 +82,7 @@ export function generateMap(rng) {
 function rollRoomType(rng, floor) {
   const r = rng();
   if (floor <= 1) return r < 0.72 ? "battle" : r < 0.86 ? "mystery" : "treasure";
+  if (floor === 5 || floor === 10) return r < 0.6 ? "battle" : r < 0.8 ? "mystery" : "treasure"; // act openers: no elite
   if (r < 0.44) return "battle";
   if (r < 0.58) return "elite";
   if (r < 0.70) return "rest";

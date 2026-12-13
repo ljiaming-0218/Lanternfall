@@ -215,6 +215,23 @@ const CREATURES = {
     <path d="M62 98 Q36 106 32 130 M98 98 Q124 106 128 130" stroke="#0b1c2c" stroke-width="10" fill="none" stroke-linecap="round"/>
     <circle cx="80" cy="42" r="13" fill="url(#halo)"/><circle cx="80" cy="42" r="4.5" fill="url(#lampGlow)"/>
     ${SPOTS([[64, 132, 1.8], [94, 138, 1.8], [80, 150, 1.6]], "#2dd4bf")}`,
+  glassPuffer: `<ellipse cx="80" cy="162" rx="42" ry="7" fill="rgba(0,0,0,.5)"/>
+    <circle cx="80" cy="96" r="52" fill="rgba(165,243,252,.14)" stroke="rgba(165,243,252,.65)" stroke-width="2.4"/>
+    <path d="M38 78 Q80 52 122 78 M34 108 Q80 132 126 108 M80 44v104" fill="none" stroke="rgba(165,243,252,.4)" stroke-width="1.8"/>
+    <path d="M52 58 l-8-16 M80 46 V28 M108 58 l8-16 M40 92 H22 M120 92h18" stroke="#a5f3fc" stroke-width="3" stroke-linecap="round"/>
+    <circle cx="64" cy="90" r="4" fill="#cffafe"/><circle cx="96" cy="90" r="4" fill="#cffafe"/>
+    <ellipse cx="80" cy="112" rx="9" ry="6" fill="#082f3a"/>
+    ${SPOTS([[56,70,1.8],[104,124,1.8],[80,140,1.6]], "#a5f3fc")}`,
+  lampThief: `<ellipse cx="80" cy="162" rx="44" ry="7" fill="rgba(0,0,0,.5)"/>
+    <path d="M22 96 Q58 58 104 74 Q138 86 146 96 Q138 108 104 120 Q58 136 22 96Z" fill="#0a1a26"/>
+    <path d="M22 96 Q58 58 104 74" fill="none" stroke="rgba(251,191,36,.55)" stroke-width="2.4"/>
+    <path d="M26 96 6 76 Q12 96 6 118Z" fill="#071522"/>
+    <path d="M66 72 Q78 48 98 56 Q84 66 84 78Z" fill="#0d2436"/>
+    <circle cx="122" cy="92" r="4" fill="#fde68a"/>
+    <path d="M132 104 Q144 104 148 98" stroke="#fbbf24" stroke-width="2.4" fill="none"/>
+    <circle cx="146" cy="122" r="17" fill="url(#halo)"/><circle cx="146" cy="122" r="6" fill="url(#lampGlow)"/>
+    <path d="M140 110 Q146 102 152 110" stroke="#c9973f" stroke-width="2.4" fill="none"/>
+    ${SPOTS([[58,92,1.8],[82,108,1.6],[44,108,1.5]], "#fbbf24")}`,
   maw: `<ellipse cx="100" cy="198" rx="80" ry="10" fill="rgba(0,0,0,.6)"/>
     <path d="M100 14 Q170 28 178 104 Q182 174 100 186 Q18 174 22 104 Q30 28 100 14Z" fill="url(#mawBody)"/>
     <path d="M22 104 Q30 28 100 14 Q170 28 178 104" fill="none" stroke="rgba(192,132,252,.45)" stroke-width="2.6"/>

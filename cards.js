@@ -226,6 +226,30 @@ export const CARD_LIBRARY = {
     tideBalance: 10, target: "enemy",
     plus: { tideBalance: 13, text: "If <b>LIT</b>: gain <b>13</b> Block and deal <b>13</b> damage. Otherwise, draw <b>1</b>." } },
 
+  // ---- 潮痕第一包 (Tide-mark pack 1) ----
+  returnHook: { name: "Return Hook", cost: 1, type: "attack", rarity: "uncommon", icon: "hook",
+    text: "Deal <b>6</b> damage. Return the top card of your discard pile to your hand.",
+    dmg: 6, hookBack: true,
+    plus: { dmg: 9, text: "Deal <b>9</b> damage. Return the top card of your discard pile to your hand." } },
+  soundNeedle: { name: "Sound-Breaking Needle", cost: 1, type: "attack", rarity: "uncommon", icon: "needle",
+    text: "Deal <b>5</b> damage. If the enemy is winding up or telegraphing a heavy, deal <b>7</b> more and apply <b>1</b> Dim.",
+    dmg: 5, needleBonus: 7, needleWeak: 1,
+    plus: { dmg: 7, needleBonus: 9, text: "Deal <b>7</b> damage. If the enemy is winding up or telegraphing a heavy, deal <b>9</b> more and apply <b>1</b> Dim." } },
+
+  // ---- 倒转灯芯 (Reverse Wick pack): UNO reverse + meter runs backwards ----
+  reverseWick: { name: "Reverse Wick", cost: 0, type: "skill", rarity: "uncommon", icon: "wick",
+    text: "Gain <b>1</b> Oil. <b>Reverse</b> your hand order. Exhaust.",
+    energy: 1, reverseHand: true, exhaust: true,
+    plus: { draw: 1, text: "Gain <b>1</b> Oil. Draw <b>1</b>. <b>Reverse</b> your hand order. Exhaust." } },
+  tideReverse: { name: "Tide Reverse", cost: 1, type: "attack", rarity: "common", icon: "spiral",
+    text: "Deal <b>6</b> damage. Apply <b>1</b> Dim. <b>Reverse</b> your hand order.",
+    dmg: 6, weak: 1, reverseHand: true,
+    plus: { dmg: 9, weak: 2, text: "Deal <b>9</b> damage. Apply <b>2</b> Dim. <b>Reverse</b> your hand order." } },
+  meterReverse: { name: "Meter Reversal", cost: 2, type: "skill", rarity: "rare", icon: "clock",
+    text: "The meter runs backwards: gain <b>3</b> Oil, draw <b>1</b>, Lantern Light <b>-2</b>. Exhaust.",
+    energy: 3, draw: 1, lightDelta: -2, exhaust: true,
+    plus: { energy: 4, text: "The meter runs backwards: gain <b>4</b> Oil, draw <b>1</b>, Lantern Light <b>-2</b>. Exhaust." } },
+
   // ---- boss junk (never drafted) ----
   drownedJunk: { name: "Drowned Junk", cost: 1, type: "skill", rarity: "junk", icon: "fog", light: 0,
     text: "Sodden wreckage. Does <b>nothing</b>. Exhaust.", exhaust: true },

@@ -50,19 +50,34 @@ export const ENEMY_LIBRARY = {
       { kind: "guard", value: 12, label: "Ink cloud" },
       { kind: "debuff", weak: 2, label: "Blinding ink" },
     ] },
-  hermit: { name: "Hermit Knight", hp: [52, 60], art: "hermit", tier: 3, elite: true,
+  // v1.1 scripted cycle: action 2 winds up (telegraphs the heavy),
+  // action 3 is the interruptible heavy. A dark-face single-target
+  // direct attack during the heavy's telegraph turn downgrades it.
+  hermit: { name: "Hermit Knight", hp: [52, 60], art: "hermit", tier: 3, elite: true, scripted: true,
     moves: [
-      { kind: "attack", value: 14, label: "Lance charge" },
-      { kind: "guard", value: 16, label: "Raises shield-shell" },
-      { kind: "buff", strength: 3, label: "War hymn" },
       { kind: "attack", value: 7, hits: 3, label: "Spear flurry" },
+      { kind: "guard", value: 16, label: "Raises shield-shell", windupNext: "Lance charge" },
+      { kind: "attack", value: 14, hits: 1, label: "Lance charge", interruptible: { value: 9, hits: 1 } },
+      { kind: "buff", strength: 3, label: "War hymn" },
     ] },
-  siren: { name: "Drowned Siren", hp: [56, 64], art: "siren", tier: 3, elite: true,
+  siren: { name: "Drowned Siren", hp: [56, 64], art: "siren", tier: 3, elite: true, scripted: true,
     moves: [
-      { kind: "attack", value: 11, label: "Shattering note" },
       { kind: "debuff", weak: 2, vulnerable: 1, label: "Siren song" },
-      { kind: "attack", value: 6, hits: 3, label: "Choir of teeth" },
-      { kind: "heal", value: 10, label: "Drinks the tide" },
+      { kind: "heal", value: 10, label: "Drinks the tide", windupNext: "Choir of teeth" },
+      { kind: "attack", value: 6, hits: 3, label: "Choir of teeth", interruptible: { value: 6, hits: 2 } },
+      { kind: "attack", value: 11, label: "Shattering note" },
+    ] },
+  glassPuffer: { name: "Glass Puffer", hp: [26, 32], art: "glassPuffer", tier: 2,
+    moves: [
+      { kind: "guard", value: 14, label: "Glass shell" },
+      { kind: "attack", value: 9, label: "Shard burst" },
+      { kind: "debuff", weak: 1, vulnerable: 1, label: "Refracted glare" },
+    ] },
+  lampThief: { name: "Lamp-Thief Fish", hp: [24, 30], art: "lampThief", tier: 2,
+    moves: [
+      { kind: "attack", value: 7, lightDrain: 2, label: "Snatches the light" },
+      { kind: "attack", value: 5, hits: 2, label: "Quick nibble" },
+      { kind: "buff", strength: 2, label: "Swallows a spark" },
     ] },
   maw: { name: "The Maw That Swallowed the Moon", hp: [165, 165], art: "maw", tier: 4, boss: true,
     moves: [
@@ -89,12 +104,12 @@ export function pickEncounter(rng, depth, kind) {
   if (depth <= 1) return [pick(["guppy", "crab"]), pick(["guppy", "jelly"])];
   if (depth <= 3) {
     return rng() < 0.5
-      ? [pick(["eel", "angler", "squid"])]
-      : [pick(["crab", "jelly", "eel"]), pick(["guppy", "jelly", "crab"])];
+      ? [pick(["eel", "angler", "squid", "glassPuffer", "lampThief"])]
+      : [pick(["crab", "jelly", "eel", "lampThief"]), pick(["guppy", "jelly", "crab", "glassPuffer"])];
   }
   return rng() < 0.55
-    ? [pick(["angler", "squid", "eel"])]
-    : [pick(["crab", "jelly"]), pick(["guppy", "jelly"])];
+    ? [pick(["angler", "squid", "eel", "glassPuffer", "lampThief"])]
+    : [pick(["crab", "jelly", "lampThief"]), pick(["guppy", "jelly", "glassPuffer"])];
 }
 
 let enemySerial = 1;
@@ -107,7 +122,7 @@ export function spawnEnemy(id, rng, depthScale = 0) {
     hp, maxHp: hp, block: 0, strength: 0,
     brine: 0, vulnerable: 0, weak: 0,
     boss: Boolean(def.boss), elite: Boolean(def.elite),
-    intent: null, lastMove: -1, charging: false,
+    intent: null, lastMove: -1, charging: false, scriptIdx: 0,
   };
   rollIntent(enemy, rng);
   return enemy;
@@ -115,7 +130,16 @@ export function spawnEnemy(id, rng, depthScale = 0) {
 
 /** Choose the enemy's next move. Big charged attacks always follow a warning turn. */
 export function rollIntent(enemy, rng) {
-  const moves = ENEMY_LIBRARY[enemy.id].moves;
+  const def = ENEMY_LIBRARY[enemy.id];
+  const moves = def.moves;
+  if (def.scripted) {
+    // Fixed cycle (clone: interrupt mutates the live intent, never the library).
+    const idx = (enemy.scriptIdx || 0) % moves.length;
+    enemy.scriptIdx = idx + 1;
+    enemy.lastMove = idx;
+    enemy.intent = { ...moves[idx] };
+    return enemy.intent;
+  }
   if (enemy.charging) {
     enemy.charging = false;
     enemy.intent = moves.find((m) => m.charge) || moves[0];
@@ -135,32 +159,47 @@ export function rollIntent(enemy, rng) {
 }
 
 /** The damage one hit of an intent will deal right now (strength/weak applied). */
-export function intentHitDamage(enemy, light = null) {
+export function intentHitDamage(enemy, light = null, keeperVulnerable = 0) {
   const m = enemy.intent;
   if (!m || m.kind !== "attack") return 0;
   const base = (m.dimValue && light !== null && light <= 3) ? m.dimValue : m.value;
   // Deep-2 +10% damage rounds DOWN (floor), per balance pass.
   let dmg = Math.floor((base + enemy.strength) * (enemy.dmgMult || 1));
   if (enemy.weak > 0) dmg = Math.floor(dmg * 0.75);
+  if (keeperVulnerable > 0) dmg = Math.floor(dmg * 1.5); // matches damageKeeper
   return Math.max(0, dmg);
 }
 
 /** Short badge text + icon shown above the enemy's head. */
-export function intentBadge(enemy, light = null) {
+export function intentBadge(enemy, light = null, keeperVulnerable = 0, previewInterrupt = false) {
   const m = enemy.intent;
   if (!m) return { icon: "…", text: "", cls: "" };
+  // v1.1 windup telegraph / interruptible heavy annotation.
+  const windupSuffix = m.windupNext
+    ? " · " + t("intentWindup", { label: moveDisplayLabel(m.windupNext) }) : "";
+  const interruptSuffix = m.interruptible
+    ? " · " + t(m.interrupted ? "intentInterrupted" : "intentInterruptible") : "";
+  const label = moveDisplayLabel(m.label) + windupSuffix + interruptSuffix;
   switch (m.kind) {
     case "attack": {
       const hits = m.hits || 1;
-      return { icon: "swords", text: (hits > 1 ? `${intentHitDamage(enemy, light)}×${hits}` : `${intentHitDamage(enemy, light)}`)
-          + (m.lightDrain ? ` ◆-${m.lightDrain}` : ""),
-        label: moveDisplayLabel(m.label), cls: "" };
+      const fmt = (v, h) => (h > 1 ? `${v}×${h}` : `${v}`);
+      let text = fmt(intentHitDamage(enemy, light, keeperVulnerable), hits);
+      // Selected dark strike preview: show the downgrade before committing,
+      // e.g. 14→9 / 6×3→6×2, with the same modifiers as settlement.
+      if (previewInterrupt && m.interruptible && !m.interrupted) {
+        const down = intentHitDamage({ ...enemy, intent: { ...m, value: m.interruptible.value } }, light, keeperVulnerable);
+        text += `→${fmt(down, m.interruptible.hits || 1)}`;
+      }
+      return { icon: "swords", text: text
+          + (m.lightDrain ? ` ◆-${m.lightDrain}` : "") + (m.interruptible && !m.interrupted ? " ⚠" : ""),
+        label, cls: "" };
     }
-    case "guard": return { icon: "shield", text: `${m.value}` + (m.junk ? " +🂠".replace("🂠","") + t("intentJunk") : ""), label: moveDisplayLabel(m.label), cls: "guard" };
-    case "buff": return { icon: "up", text: m.strength ? t("intentStr", { n: m.strength }) : "", label: moveDisplayLabel(m.label), cls: "buff" };
-    case "debuff": return { icon: "spiral", text: t("intentDebuff"), label: moveDisplayLabel(m.label), cls: "buff" };
-    case "heal": return { icon: "heart", text: `+${m.value}`, label: moveDisplayLabel(m.label), cls: "guard" };
-    case "charge": return { icon: "warn", text: t("intentCharging"), label: moveDisplayLabel(m.label), cls: "" };
-    default: return { icon: "question", text: "", label: moveDisplayLabel(m.label) || "", cls: "" };
+    case "guard": return { icon: "shield", text: `${m.value}` + (m.junk ? " +🂠".replace("🂠","") + t("intentJunk") : "") + (m.windupNext ? " ⚠" : ""), label, cls: "guard" };
+    case "buff": return { icon: "up", text: m.strength ? t("intentStr", { n: m.strength }) : "", label, cls: "buff" };
+    case "debuff": return { icon: "spiral", text: t("intentDebuff"), label, cls: "buff" };
+    case "heal": return { icon: "heart", text: `+${m.value}` + (m.windupNext ? " ⚠" : ""), label, cls: "guard" };
+    case "charge": return { icon: "warn", text: t("intentCharging"), label, cls: "" };
+    default: return { icon: "question", text: "", label: label || "", cls: "" };
   }
 }
