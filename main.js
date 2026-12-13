@@ -229,6 +229,7 @@ function continueRun() {
   // Migrate pre-15-floor / malformed saves: regenerate the tower and
   // re-seat the player at the proportional depth, keeping deck/HP/gold.
   const floorsOk = Array.isArray(save.floors) && save.floors.length === 15
+    && save.floors.flat().length === 27 // 三舱27节点图; older maps regenerate
     && save.floors.every((row) => Array.isArray(row) && row.length
       && row.every((n) => n && n.id && Number.isFinite(n.floor) && Number.isFinite(n.x)
         && Array.isArray(n.next) && ROOM_TYPES[n.type]));
