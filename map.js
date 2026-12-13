@@ -37,30 +37,46 @@ export function generateMap(rng) {
       floors.push([{ id: `f${f}n0`, floor: f, slot: 0, type: "boss", next: [], x: 50 }]);
       continue;
     }
-    const count = f === 0 ? 2 : 2 + (rng() < 0.55 ? 1 : 0);
+    const count = f < 5 ? 3 : 2 + (rng() < 0.55 ? 1 : 0); // Act 1: three branches
     const row = [];
     for (let s = 0; s < count; s++) {
       row.push({
         id: `f${f}n${s}`, floor: f, slot: s, type: rollRoomType(rng, f),
-        next: [], x: count === 1 ? 50
-          : (count === 2 ? 30 + 40 * s : 18 + 32 * s) + (rng() * 5 - 2.5),
+        next: [], branch: f < 5 ? s : null, x: f < 5 ? [16,50,84][s] + (rng()*4-2)
+          : count === 1 ? 50 : (count === 2 ? 30 + 40 * s : 18 + 32 * s) + (rng() * 5 - 2.5),
       });
     }
     floors.push(row);
   }
   // Fixed beats so every run has a shape: learn, shop, breathe, boss.
   floors[0].forEach((n) => { n.type = "battle"; });
+  // Act 1 graph (三舱叠塔·第一舱): three themed branches, crossable
+  // diagonally going up and loopable back through visited rooms.
+  // Each depth is entered once, so crossing never farms extra rewards.
+  const shuffle=(a)=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(rng()*(i+1));[a[i],a[j]]=[a[j],a[i]];}return a;};
+  shuffle(["battle","mystery","battle"]).forEach((t,i)=>floors[1][i].type=t);
+  shuffle(["elite","battle","rest"]).forEach((t,i)=>floors[2][i].type=t);
+  shuffle(["shop","battle","mystery"]).forEach((t,i)=>floors[3][i].type=t);
+  shuffle(["treasure","elite","rest"]).forEach((t,i)=>floors[4][i].type=t);
   // Act beats: shop mid-act, treasure + rest at each act gate, boss rest.
-  floors[3][0].type = "shop";
-  floors[4][floors[4].length - 1].type = "treasure";
   floors[8][0].type = "shop";
   floors[9][0].type = "rest";
   floors[12][0].type = "shop";
   floors[MAP_FLOORS - 2].forEach((n) => { n.type = n.slot === 0 ? "rest" : (rng() < 0.5 ? "rest" : "shop"); });
   for (const f of [6, 11]) if (!floors[f].some((n) => n.type === "elite")) floors[f][0].type = "elite";
 
+  // Act 1 edges: up same/adjacent branch (横穿), sideways + down for loops.
+  // reachableRooms gates unvisited rooms to the next depth, so loop edges
+  // only traverse visited rooms and cannot farm rewards.
+  for (let f = 0; f < 5; f++) for (const node of floors[f]) {
+    const add=(n)=>{ if(n && n.id!==node.id && !node.next.includes(n.id)) node.next.push(n.id); };
+    if (f < 4) for (const d of [-1,0,1]) add(floors[f+1][node.slot+d]);
+    else for (const up of floors[5]) add(up);
+    for (const d of [-1,1]) add(floors[f][node.slot+d]);
+    if (f > 0) for (const d of [-1,0,1]) add(floors[f-1][node.slot+d]);
+  }
   // Wire edges upward: nearest neighbours, every upper room reachable.
-  for (let f = 0; f < MAP_FLOORS - 1; f++) {
+  for (let f = 5; f < MAP_FLOORS - 1; f++) {
     const lower = floors[f];
     const upper = floors[f + 1];
     for (const node of lower) {
@@ -96,9 +112,19 @@ export function floorY(floor) {
   return 90.5 - (85 * floor) / (MAP_FLOORS - 1); // label sits below node, clear of the floor beneath
 }
 
-/** Rooms the player may enter next: floor 0 at the start, else edges from here. */
-export function reachableRooms(map, currentId) {
+/** Rooms the player may enter next. Unvisited: only the next depth
+ * (max visited floor + 1), preventing same-depth branch farming.
+ * Visited neighbours stay reachable for loop traversal, reward-free. */
+export function reachableRooms(map, currentId, visited = new Set()) {
   if (!currentId) return map.floors[0].map((n) => n.id);
   const current = map.nodes.get(currentId);
-  return current ? [...current.next] : [];
+  if (!current) return [];
+  const seen = visited instanceof Set ? visited : new Set(visited || []);
+  const maxVisited = Math.max(current.floor, ...[...seen].map((id) => map.nodes.get(id)?.floor ?? -1));
+  const neighbours = new Set(current.next);
+  for (const n of map.nodes.values()) if (n.next.includes(currentId)) neighbours.add(n.id);
+  return [...neighbours].filter((id) => {
+    const n = map.nodes.get(id);
+    return n && id !== currentId && (seen.has(id) || n.floor === maxVisited + 1);
+  });
 }

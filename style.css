@@ -1372,3 +1372,4 @@ body.dragging-card { cursor: grabbing; }
 #map-lines .act-line{stroke:rgba(245,185,66,.55);stroke-width:1.5;stroke-dasharray:2 5}
 #map-lines .act-label{fill:rgba(245,185,66,.85);font-size:11px;font-weight:800;letter-spacing:2px}
 @media (max-height:540px){#map-board{height:calc(100dvh - 116px)}.map-node{width:26px;height:26px}.map-node.boss{width:34px;height:34px}.map-node small{display:none}}
+#map-lines line.cross{stroke:rgba(94,234,212,.28);stroke-dasharray:2 5}

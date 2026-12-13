@@ -349,21 +349,38 @@ function toast(message) {
 
 /* ------------------------------------------------------------------- map */
 function mapBoardHtml(interactive) {
-  const reachable = new Set(reachableRooms(state.map, state.currentRoomId));
+  const reachable = new Set(reachableRooms(state.map, state.currentRoomId, state.visited));
+  // One cabin (act) at a time so nodes never pile up; include the next
+  // cabin's entry row as a gate preview. Overlay shows the full tower.
+  const cur = state.currentRoomId ? state.map.nodes.get(state.currentRoomId) : null;
+  const act = interactive ? actOf(cur ? cur.floor : 0) : null;
+  const lo = act ? (act - 1) * 5 : 0, hi = act ? Math.min(14, act * 5) : 14;
+  const inView = (n) => n && n.floor >= lo && n.floor <= hi;
+  const yOf = (n) => act ? 90 - (80 * (n.floor - lo)) / Math.max(1, hi - lo) : floorY(n.floor);
   let lines = "";
+  const drawn = new Set();
   for (const node of state.map.nodes.values()) {
+    if (!inView(node)) continue;
     for (const nextId of node.next) {
       const up = state.map.nodes.get(nextId);
+      if (!inView(up)) continue;
+      const key = [node.id, nextId].sort().join("|");
+      if (drawn.has(key)) continue; drawn.add(key);
+      // Loop/sideways edges only show when traversable now or already walked.
+      const liveEdge = node.id === state.currentRoomId && reachable.has(nextId);
+      if (up.floor <= node.floor && !liveEdge && !(state.visited.has(node.id) && state.visited.has(nextId))) continue;
       const live = node.id === state.currentRoomId && reachable.has(nextId);
-      lines += `<line class="${live ? "live" : ""}" x1="${node.x}%" y1="${floorY(node.floor)}%" ` +
-        `x2="${up.x}%" y2="${floorY(up.floor)}%"></line>`;
+      const cross = node.floor === up.floor || (node.branch != null && up.branch != null && node.branch !== up.branch);
+      lines += `<line class="${live ? "live" : cross ? "cross" : ""}" x1="${node.x}%" y1="${yOf(node)}%" ` +
+        `x2="${up.x}%" y2="${yOf(up)}%"></line>`;
     }
   }
-  for (const gate of [4, 9]) { const y = (floorY(gate) + floorY(gate + 1)) / 2;
+  if (act && hi > lo + 4) { const y = (yOf({floor:hi-1}) + yOf({floor:hi})) / 2;
     lines += `<line class="act-line" x1="4%" y1="${y}%" x2="96%" y2="${y}%"></line>` +
-      `<text class="act-label" x="5%" y="${y - 0.6}%">${getLang() === "zh" ? `第${actOf(gate + 1)}段` : `ACT ${actOf(gate + 1)}`}</text>`; }
+      `<text class="act-label" x="5%" y="${y - 0.6}%">${getLang() === "zh" ? `第${act + 1}舱` : `CABIN ${act + 1}`}</text>`; }
   let nodes = "";
   for (const node of state.map.nodes.values()) {
+    if (!inView(node)) continue;
     const room = ROOM_TYPES[node.type];
     const cls = ["map-node",
       node.type === "boss" ? "boss" : "",
@@ -372,7 +389,7 @@ function mapBoardHtml(interactive) {
       interactive && reachable.has(node.id) ? "reachable" : "",
     ].join(" ");
     nodes += `<div class="${cls}" data-room="${node.id}" title="${roomLabel(node.type)}: ${roomBlurb(node.type)}" ` +
-      `style="left:${node.x}%;top:${floorY(node.floor)}%">${iconSvg(room.icon, "icon node-icon")}<small>${roomLabel(node.type)}</small></div>`;
+      `style="left:${node.x}%;top:${yOf(node)}%">${iconSvg(room.icon, "icon node-icon")}<small>${roomLabel(node.type)}</small></div>`;
   }
   return { lines, nodes };
 }
@@ -389,6 +406,11 @@ function renderMap() {
 }
 
 function enterRoom(node) {
+  if (state.visited.has(node.id)) { // loop back through a cleared room: no rewards again
+    state.currentRoomId = node.id; sfx.select(); updateHud();
+    toast(getLang() === "zh" ? "已清理的房间 · 仅通行" : "Cleared room · passage only");
+    renderMap(); return;
+  }
   state.roomData = null;
   state.currentRoomId = node.id;
   state.visited.add(node.id);
@@ -537,8 +559,8 @@ function renderBattle() {
     const el = document.createElement("div");
     el.className = "enemy" + (enemy.boss ? " boss-enemy" : "") + (enemy.hp <= 0 ? " dead" : "");
     el.dataset.uid = enemy.uid;
-    if (state.selectedCard && enemy.hp > 0) el.classList.add("targetable");
-    if (state.aimedUid === enemy.uid && state.selectedCard) el.classList.add("aimed");
+    if (state.selectedCard && needsTarget(state.selectedCard) && enemy.hp > 0) el.classList.add("targetable");
+    if (state.aimedUid === enemy.uid && state.selectedCard && needsTarget(state.selectedCard)) el.classList.add("aimed");
     el.innerHTML = `
       <div class="intent ${badge.cls}" title="${t("intentNext", { label: badge.label })}">${iconSvg(badge.icon, "icon intent-icon")} ${badge.text}
         <small>${badge.label}</small></div>
@@ -554,7 +576,7 @@ function renderBattle() {
         enemy.weak > 0 && ["good", t("statusDim", { n: enemy.weak })],
       ])}</div>`;
     el.addEventListener("click", () => {
-      if (state.selectedCard && enemy.hp > 0) playSelectedOn(enemy);
+      if (state.selectedCard && needsTarget(state.selectedCard) && enemy.hp > 0) playSelectedOn(enemy);
     });
     zone.appendChild(el);
   }
@@ -805,13 +827,13 @@ function attachCardDrag(el, card) {
         el.classList.add("dragging");
         document.body.classList.add("dragging-card");
         showCrossPreview(card);
-        for (const en of document.querySelectorAll("#enemy-zone .enemy:not(.dead)"))
+        if (needsTarget(card)) for (const en of document.querySelectorAll("#enemy-zone .enemy:not(.dead)"))
           en.classList.add("drag-targetable");
         sfx.select();
       }
       el.style.transform = `translate(${dx}px, ${dy - 26}px) rotate(0deg) scale(1.12)`;
       const under = document.elementFromPoint(e.clientX, e.clientY);
-      const enEl = under && under.closest ? under.closest("#enemy-zone .enemy:not(.dead)") : null;
+      const enEl = needsTarget(card) && under && under.closest ? under.closest("#enemy-zone .enemy:not(.dead)") : null;
       if (enEl !== hoverEnemy) {
         hoverEnemy?.classList.remove("drag-hover");
         hoverEnemy = enEl;
