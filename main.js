@@ -12,6 +12,7 @@ import { burnCard, cardLightGain, checkBattleEnd, effectiveCost, healKeeper,
   isDarkCard, lightBonus, lightTier, litCount, newBattle, playCard,
   previewDamage, rotateHand, runEnemyTurn, startPlayerTurn } from "./battle.js";
 import { creatureSvg, iconSvg, keeperArt } from "./art.js";
+import { setLightTier, setSoundEnabled, sfx, unlockAudio } from "./audio.js";
 
 const $ = (id) => document.getElementById(id);
 const SCREENS = ["title", "map", "battle", "reward", "room", "end"];
@@ -24,29 +25,7 @@ const state = {
   roomRender: null, roomData: null, endWon: false, overlayKind: null,
 };
 
-/* ------------------------------------------------------------------ audio */
-let audioCtx = null;
-function blip(freq, dur = 0.09, type = "sine", gain = 0.05) {
-  if (!state.soundOn) return;
-  try {
-    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    const osc = audioCtx.createOscillator();
-    const amp = audioCtx.createGain();
-    osc.type = type; osc.frequency.value = freq;
-    amp.gain.setValueAtTime(gain, audioCtx.currentTime);
-    amp.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + dur);
-    osc.connect(amp).connect(audioCtx.destination);
-    osc.start(); osc.stop(audioCtx.currentTime + dur);
-  } catch { /* sound is decoration; never break the game for it */ }
-}
-const sfx = {
-  play: () => blip(660, 0.08, "triangle"),
-  hit: () => blip(160, 0.14, "sawtooth", 0.045),
-  block: () => blip(320, 0.1, "square", 0.03),
-  coin: () => { blip(1180, 0.07, "sine"); setTimeout(() => blip(1560, 0.1, "sine"), 70); },
-  win: () => [523, 659, 784, 1046].forEach((f, i) => setTimeout(() => blip(f, 0.16, "triangle"), i * 110)),
-  lose: () => [392, 330, 262, 196].forEach((f, i) => setTimeout(() => blip(f, 0.2, "sine"), i * 140)),
-};
+/* audio: procedural engine in audio.js (zero assets) */
 
 /* ------------------------------------------------------------------ setup */
 function newRun(seed) {
@@ -135,7 +114,7 @@ function enterRoom(node) {
   state.currentRoomId = node.id;
   state.visited.add(node.id);
   state.stats.rooms++;
-  blip(440, 0.1, "triangle");
+  sfx.select();
   updateHud();
   if (node.type === "battle" || node.type === "elite" || node.type === "boss") {
     startBattle(node.type, node.floor);
@@ -244,6 +223,8 @@ function renderBattle() {
   hand.classList.toggle("burn-mode", state.burnMode);
   const n = b.hand.length;
   const lit = litCount(b.light, n);
+  if (state._prevLit !== undefined && state._prevLit !== lit && !b.over) sfx.cross();
+  state._prevLit = lit;
   $("zone-status").textContent = n === 0 ? ""
     : lit >= n ? `◆ ${t("zoneAllLit")} (${n})`
     : `◆ ${t("zoneLit")} ${lit} · ${t("zoneDark")} ${n - lit}`;
@@ -279,6 +260,7 @@ function renderBattle() {
 
 /** Lantern Light bar + arena vignette: Dim closes the dark in, Blaze opens it. */
 function renderLight(b) {
+  setLightTier(lightTier(b.light));
   const fill = $("light-fill");
   if (!fill) return;
   fill.style.width = `${b.light * 10}%`;
@@ -331,7 +313,7 @@ function doDial() {
   if (rotateHand(b, events)) {
     state.selectedCard = null;
     state.aimedUid = null;
-    blip(880, 0.09, "triangle");
+    sfx.dial();
     presentEvents(events);
     renderBattle();
   }
@@ -353,7 +335,7 @@ function toggleBurnMode() {
   state.selectedCard = null;
   state.aimedUid = null;
   setLog(t("burnPick"));
-  blip(520, 0.1, "triangle");
+  sfx.select();
   renderBattle();
 }
 
@@ -362,8 +344,7 @@ function doBurn(card) {
   const events = [];
   state.burnMode = false;
   if (burnCard(state.player, b, card, events)) {
-    blip(220, 0.18, "sawtooth", 0.04);
-    setTimeout(() => blip(990, 0.12, "triangle"), 90);
+sfx.burn();
     presentEvents(events);
   }
   renderBattle();
@@ -376,7 +357,7 @@ function clickHandCard(card) {
   if (state.burnMode) { doBurn(card); return; }
   const d = cardDef(card);
   const cost = effectiveCost(b, card);
-  if (cost > b.energy) { toast(t("notOil", { name: cardDisplayName(card), cost })); blip(180, 0.12, "square", 0.03); return; }
+  if (cost > b.energy) { toast(t("notOil", { name: cardDisplayName(card), cost })); sfx.error(); return; }
   if (needsTarget(card)) {
     if (state.selectedCard === card) { state.selectedCard = null; state.aimedUid = null; }
     else {
@@ -449,11 +430,19 @@ function presentEvents(events) {
   if (major.length) setLog(major[major.length - 1].text);
   else if (state.battle && state.battle.turn > 1) setLog("");
   events.forEach((event, i) => {
+    if (event.kind === "damage") sfx.hit();
+    if (event.kind === "hurt") sfx.hurt();
     if (event.kind === "damage" || event.kind === "hurt") {
-      sfx.hit();
       setTimeout(() => arenaImpact(event), i * 130);
     }
     if (event.kind === "block") sfx.block();
+    if (event.kind === "heal") sfx.heal();
+    if (event.kind === "light") sfx.light();
+    if (event.kind === "death") sfx.death();
+    if (event.kind === "status" && event.text) {
+      if (/盐蚀|brine/i.test(event.text)) sfx.brine();
+      else if (/光印|glow-mark/i.test(event.text)) sfx.mark();
+    }
     if (!event.amount || !event.who) return;
     setTimeout(() => floatNumber(event), i * 130);
   });
@@ -962,6 +951,7 @@ $("overlay").addEventListener("click", (event) => {
 });
 $("btn-sound").addEventListener("click", () => {
   state.soundOn = !state.soundOn;
+  setSoundEnabled(state.soundOn);
   renderHudButtons();
   if (state.soundOn) sfx.coin();
 });
@@ -1074,3 +1064,7 @@ newRun(20261213);
 const scene = new URLSearchParams(window.location.search).get("scene");
 if (scene) setupScene(scene);
 else showScreen("title");
+
+/* First gesture unlocks Web Audio + starts the deep-sea ambience. */
+for (const ev of ["pointerdown", "keydown", "touchstart"])
+  document.addEventListener(ev, () => unlockAudio(), { once: true, passive: true });
