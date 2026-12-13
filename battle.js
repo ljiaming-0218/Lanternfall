@@ -18,6 +18,9 @@ export function newBattle(player, enemies, rng) {
     ward: 0, storm: 0, weak: 0, vulnerable: 0,
     light: 5, dimSkillUsed: false, // Lantern Light 0..10 — see lightTier/lightBonus below
     cardsPlayed: 0,
+    // expansion state
+    nextOil: 0, thorns: 0, searingHood: 0, hoodUsed: false, noonBeacon: false,
+    trenchEcho: 0, salineMist: 0, retainBlock: 0, refractNext: false,
   };
   return battle;
 }
@@ -34,13 +37,19 @@ const LIGHT_NAME = /light|lantern|ember|flare|beacon|lamp|flame|wick|prism|nova/
 /** How much Lantern Light playing this card kindles (0 = not a light card). */
 export function cardLightGain(card) {
   const d = cardDef(card);
-  if (d.light) return d.light;
+  if (d.light !== undefined) return d.light;
   return LIGHT_NAME.test(d.name) ? 2 : 0;
 }
 
 export function startPlayerTurn(player, battle, events) {
-  battle.block = 0; battle.dimSkillUsed = false;
-  battle.energy = battle.maxEnergy + (player.relics.includes("brassKey") ? 1 : 0);
+  battle.block = Math.min(battle.retainBlock || 0, battle.block);
+  battle.dimSkillUsed = false; battle.hoodUsed = false;
+  battle.energy = battle.maxEnergy + (player.relics.includes("brassKey") ? 1 : 0) + (battle.nextOil || 0);
+  battle.nextOil = 0;
+  if (battle.salineMist > 0) {
+    for (const e of battle.enemies) if (e.hp > 0) e.brine += battle.salineMist;
+    events.push({ kind: "status", text: t("logBrineAll", { n: battle.salineMist }) });
+  }
   if (battle.ward > 0) {
     battle.block += battle.ward;
     events.push({ kind: "block", who: "keeper", amount: battle.ward, text: t("logWard", { n: battle.ward }) });
@@ -76,9 +85,14 @@ export function previewDamage(player, battle, card, enemy, alreadyLit = false) {
   // resolution the light has already risen, so don't count the gain twice.
   const litLight = alreadyLit ? battle.light
     : Math.min(10, battle.light + cardLightGain(card));
-  let dmg = (d.dmg || 0) + battle.radiance + lightBonus(litLight)
+  let base = d.dmg || 0;
+  if (d.blazingDmg && litLight >= 8) base = d.blazingDmg;
+  if (d.coronaPer) base = battle.light * d.coronaPer;
+  if (d.riposte) base = Math.floor(battle.block * (battle.light <= 3 ? d.riposteDim : d.riposte));
+  let dmg = base + battle.radiance + lightBonus(litLight)
     + (player.relics.includes("sharkTooth") ? 1 : 0);
   if (d.brineBonus && enemy && enemy.brine > 0) dmg += d.brineBonus;
+  if (battle.refractNext && d.type === "attack") dmg *= 2;
   if (d.execute && enemy && enemy.hp * 2 <= enemy.maxHp) dmg *= 2;
   if (battle.weak > 0) dmg = Math.floor(dmg * 0.75);
   if (enemy && enemy.vulnerable > 0) dmg = Math.floor(dmg * 1.5);
@@ -95,6 +109,14 @@ function damageEnemy(player, battle, enemy, rawAmount, events, source, bonus = 0
     text: t("logHitEnemy", { source, name: enemyDisplayName(enemy), dealt,
       blocked: blocked ? t("logBlocked", { n: blocked }) : "" }) });
   if (enemy.hp <= 0) events.push({ kind: "death", who: enemy.uid, text: t("logDeathSink", { name: enemyDisplayName(enemy) }) });
+  else if (enemy.boss && !enemy.phase2 && enemy.hp * 2 <= enemy.maxHp) {
+    enemy.phase2 = true; enemy.strength += 1;
+    enemy.brine = Math.floor(enemy.brine / 2);
+    enemy.vulnerable = Math.floor(enemy.vulnerable / 2);
+    enemy.weak = Math.floor(enemy.weak / 2);
+    battle.light = Math.max(0, battle.light - 4);
+    events.push({ kind: "status", who: enemy.uid, text: t("logBossPhase") });
+  }
   return dealt;
 }
 
@@ -139,7 +161,23 @@ export function playCard(player, battle, card, target, events) {
       text: t("logLightRise", { light: battle.light, tier: t("tier" + lightTier(battle.light)),
         attacks: lightBonus(battle.light) ? t("logLightAttacks", { n: lightBonus(battle.light) }) : "" }) });
   }
+  if (d.lightDelta) battle.light = Math.max(0, Math.min(10, battle.light + d.lightDelta));
+  if (d.trimValve) {
+    if (battle.light <= 5) battle.light = Math.min(10, battle.light + d.trimValve);
+    else { battle.light = Math.max(0, battle.light - d.trimValve); drawCards(battle, 2, events); }
+  }
+  if (battle.searingHood > 0 && !battle.hoodUsed && battle.light >= 8) {
+    battle.hoodUsed = true;
+    for (const e of battle.enemies.filter((x) => x.hp > 0))
+      damageEnemy(player, battle, e, battle.searingHood, events, name, 0);
+  }
+  if (d.loseHp) {
+    player.hp = Math.max(1, player.hp - d.loseHp);
+    events.push({ kind: "hurt", who: "keeper", amount: d.loseHp, blocked: 0,
+      text: t("logHitKeeper", { source: name, dealt: d.loseHp, blocked: "" }) });
+  }
   const bonus = lightBonus(battle.light);
+  const wasDim = battle.light <= 3;
   if (battle.light <= 3 && d.type === "skill" && !battle.dimSkillUsed) {
     battle.dimSkillUsed = true; battle.block += 3;
     events.push({ kind: "block", who: "keeper", amount: 3, text: t("logDimShelter") });
@@ -165,18 +203,39 @@ export function playCard(player, battle, card, target, events) {
       }
     }
   }
+  if (d.dmg && d.type === "attack" && battle.refractNext) battle.refractNext = false;
+  if (d.coronaPer) battle.light = 0;
+  if (d.blazingMarkAll && battle.light >= 8) for (const e of alive()) e.vulnerable += d.blazingMarkAll;
   if (lifestealPool > 0) healKeeper(player, Math.floor(lifestealPool / 2), events, t("logLifesteal"));
   if (target && target.hp > 0) {
     if (d.brine) { target.brine += d.brine; events.push({ kind: "status", who: target.uid, text: t("logBrineGain", { name: enemyDisplayName(target), n: d.brine }) }); }
     if (d.vulnerable) { target.vulnerable += d.vulnerable; events.push({ kind: "status", who: target.uid, text: t("logGlowmarked", { name: enemyDisplayName(target) }) }); }
-    if (d.weak) { target.weak += d.weak; events.push({ kind: "status", who: target.uid, text: t("logDimmed", { name: enemyDisplayName(target) }) }); }
+    if (d.weak) { const w = d.weak + (d.dimWeakBonus && wasDim ? d.dimWeakBonus : 0); target.weak += w; events.push({ kind: "status", who: target.uid, text: t("logDimmed", { name: enemyDisplayName(target) }) }); }
   }
   if (d.brineAll) for (const e of alive()) { e.brine += d.brineAll; }
   if (d.brineAll) events.push({ kind: "status", text: t("logBrineAll", { n: d.brineAll }) });
   if (d.weakAll) for (const e of alive()) { e.weak += d.weakAll; }
+  let blockGained = 0;
   if (d.block) {
-    battle.block += d.block;
-    events.push({ kind: "block", who: "keeper", amount: d.block, text: t("logBlockGain", { n: d.block }) });
+    blockGained = d.block + (d.dimBonusBlock && wasDim ? d.dimBonusBlock : 0);
+    if (d.saltCrust) {
+      const totalBrine = alive().reduce((sum, e) => sum + e.brine, 0);
+      blockGained += Math.min(d.saltCrust, Math.floor(totalBrine / 2));
+    }
+    battle.block += blockGained;
+    events.push({ kind: "block", who: "keeper", amount: blockGained, text: t("logBlockGain", { n: blockGained }) });
+  }
+  if (d.blackoutPer) {
+    blockGained = battle.light * d.blackoutPer;
+    battle.light = 0; battle.block += blockGained;
+    events.push({ kind: "block", who: "keeper", amount: blockGained, text: t("logBlockGain", { n: blockGained }) });
+  }
+  if (battle.trenchEcho > 0 && wasDim && blockGained > 0) {
+    const targets = alive();
+    if (targets.length) {
+      const tgt = targets[Math.floor(battle.rng() * targets.length)];
+      damageEnemy(player, battle, tgt, battle.trenchEcho, events, name, 0);
+    }
   }
   if (d.heal) healKeeper(player, d.heal, events, name);
   if (d.energy) {
@@ -190,7 +249,61 @@ export function playCard(player, battle, card, target, events) {
     battle.maxEnergy += d.maxEnergy; battle.energy += d.maxEnergy;
     events.push({ kind: "info", text: t("logEternal") });
   }
+  if (d.nextOil) battle.nextOil += d.nextOil;
+  if (d.thorns) battle.thorns += d.thorns;
+  if (d.retainBlock) battle.retainBlock = Math.max(battle.retainBlock, d.retainBlock);
+  if (d.refract) battle.refractNext = true;
+  if (d.searingHood) battle.searingHood += d.searingHood;
+  if (d.noonBeacon) battle.noonBeacon = true;
+  if (d.trenchEcho) battle.trenchEcho += d.trenchEcho;
+  if (d.salineMist) battle.salineMist += d.salineMist;
+  if (d.searingHood || d.noonBeacon || d.trenchEcho || d.salineMist)
+    events.push({ kind: "info", text: t("logPowerGain", { name }) });
+  if (target && target.hp > 0) {
+    if (d.igniteMark && target.vulnerable > 0) {
+      const stacks = target.vulnerable; target.vulnerable = 0;
+      damageEnemy(player, battle, target, stacks * d.igniteMark, events, name, 0);
+    }
+    if (d.boilBrine && target.brine > 0) {
+      const tick = target.brine;
+      if (!d.boilKeep) target.brine = Math.ceil(target.brine / 2);
+      damageEnemy(player, battle, target, tick, events, name, 0);
+    }
+    if (d.rotSpread && target.brine > 0)
+      for (const e of alive()) if (e !== target) e.brine += target.brine;
+    if (d.saltCrystal && target.brine > 0)
+      target.brine += Math.min(d.saltCrystal, target.brine);
+  }
+  if (d.seaDirge) {
+    for (const e of alive()) if (e.brine > 0) {
+      const tick = e.brine; e.brine = 0;
+      damageEnemy(player, battle, e, tick, events, name, 0);
+    }
+  }
+  if (d.tideBalance && target) {
+    if (lightTier(battle.light) === "LIT") {
+      battle.block += d.tideBalance;
+      events.push({ kind: "block", who: "keeper", amount: d.tideBalance, text: t("logBlockGain", { n: d.tideBalance }) });
+      if (target.hp > 0) damageEnemy(player, battle, target, d.tideBalance + bonus, events, name, bonus);
+    } else drawCards(battle, 1, events);
+  }
   if (d.draw) drawCards(battle, d.draw, events);
+  if (d.discardRandom && battle.hand.length) {
+    const i = Math.floor(battle.rng() * battle.hand.length);
+    const [gone] = battle.hand.splice(i, 1);
+    battle.discardPile.push(gone);
+    events.push({ kind: "info", text: t("logDiscardRandom", { name: cardDisplayName(gone) }) });
+  }
+  if (d.salvage && battle.discardPile.length) {
+    let best = 0;
+    for (let i = 1; i < battle.discardPile.length; i++)
+      if (cardDef(battle.discardPile[i]).cost > cardDef(battle.discardPile[best]).cost) best = i;
+    const [back] = battle.discardPile.splice(best, 1);
+    back.tempCost = Math.max(0, cardDef(back).cost - 1);
+    battle.hand.push(back);
+    events.push({ kind: "info", text: t("logSalvage", { name: cardDisplayName(back) }) });
+  }
+  delete card.tempCost;
 
   if (d.exhaust || d.type === "power") battle.exhaustPile.push(card);
   else battle.discardPile.push(card);
@@ -217,7 +330,7 @@ export function checkBattleEnd(player, battle, events) {
 /** End the player turn: discard hand, tick Brine, enemies act on their intents. */
 export function runEnemyTurn(player, battle, events) {
   // The lamp gutters: Lantern Light decays by 2 at the end of your turn.
-  if (battle.light > 0) {
+  if (battle.light > 0 && !battle.noonBeacon) {
     battle.light = Math.max(0, battle.light - 2);
     events.push({ kind: "light", text: t("logLightGutter", { light: battle.light, tier: t("tier" + lightTier(battle.light)) }) });
   }
@@ -246,6 +359,8 @@ export function runEnemyTurn(player, battle, events) {
         const hits = move.hits || 1;
         for (let h = 0; h < hits && player.hp > 0; h++) {
           damageKeeper(player, battle, intentHitDamage(enemy), events, `${enemyDisplayName(enemy)} (${moveDisplayLabel(move.label)})`);
+          if (battle.thorns > 0 && enemy.hp > 0)
+            damageEnemy(player, battle, enemy, battle.thorns, events, t("logThorns"), 0);
         }
         if (move.brine && player.hp > 0) {
           events.push({ kind: "status", who: "keeper", text: t("logVenom") });

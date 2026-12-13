@@ -50,27 +50,27 @@ export const ENEMY_LIBRARY = {
       { kind: "guard", value: 12, label: "Ink cloud" },
       { kind: "debuff", weak: 2, label: "Blinding ink" },
     ] },
-  hermit: { name: "Hermit Knight", hp: [46, 54], art: "hermit", tier: 3, elite: true,
+  hermit: { name: "Hermit Knight", hp: [52, 60], art: "hermit", tier: 3, elite: true,
     moves: [
       { kind: "attack", value: 14, label: "Lance charge" },
       { kind: "guard", value: 16, label: "Raises shield-shell" },
       { kind: "buff", strength: 3, label: "War hymn" },
       { kind: "attack", value: 7, hits: 3, label: "Spear flurry" },
     ] },
-  siren: { name: "Drowned Siren", hp: [52, 60], art: "siren", tier: 3, elite: true,
+  siren: { name: "Drowned Siren", hp: [56, 64], art: "siren", tier: 3, elite: true,
     moves: [
       { kind: "attack", value: 11, label: "Shattering note" },
       { kind: "debuff", weak: 2, vulnerable: 1, label: "Siren song" },
       { kind: "attack", value: 6, hits: 3, label: "Choir of teeth" },
       { kind: "heal", value: 10, label: "Drinks the tide" },
     ] },
-  maw: { name: "The Maw That Swallowed the Moon", hp: [150, 150], art: "maw", tier: 4, boss: true,
+  maw: { name: "The Maw That Swallowed the Moon", hp: [170, 170], art: "maw", tier: 4, boss: true,
     moves: [
-      { kind: "attack", value: 16, label: "Moonbite" },
-      { kind: "attack", value: 8, hits: 3, label: "Thousand teeth" },
+      { kind: "attack", value: 15, label: "Moonbite" },
+      { kind: "attack", value: 7, hits: 3, label: "Thousand teeth" },
       { kind: "buff", strength: 2, guard: 12, label: "The tide rises" },
       { kind: "debuff", weak: 2, vulnerable: 1, label: "Eclipse gaze" },
-      { kind: "attack", value: 24, label: "SWALLOW THE LIGHT", charge: true },
+      { kind: "attack", value: 22, label: "SWALLOW THE LIGHT", charge: true },
     ] },
 };
 
@@ -85,9 +85,9 @@ export function pickEncounter(rng, depth, kind) {
       ? [pick(["eel", "angler", "squid"])]
       : [pick(["crab", "jelly", "eel"]), pick(["guppy", "jelly", "crab"])];
   }
-  return rng() < 0.45
-    ? [pick(["angler", "squid"]), pick(["eel", "jelly"])]
-    : [pick(["guppy", "eel"]), pick(["crab", "squid"]), pick(["jelly", "guppy"])];
+  return rng() < 0.55
+    ? [pick(["angler", "squid", "eel"])]
+    : [pick(["crab", "jelly"]), pick(["guppy", "jelly"])];
 }
 
 let enemySerial = 1;

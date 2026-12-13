@@ -52,7 +52,7 @@ function newRun(seed) {
   state.seed = seed;
   state.rng = makeRng(seed);
   state.player = {
-    hp: 72, maxHp: 72, gold: 99, baseEnergy: 3,
+    hp: 60, maxHp: 60, gold: 99, baseEnergy: 3,
     deck: starterDeck(), relics: [],
   };
   state.map = generateMap(state.rng);
@@ -155,8 +155,9 @@ function battleBannerText() {
 function startBattle(kind, floor) {
   state.battleKind = kind;
   const ids = pickEncounter(state.rng, floor, kind);
-  const scale = kind === "boss" ? 0 : Math.floor(floor * 1.6);
+  const scale = kind === "boss" ? 0 : Math.floor(floor * 1.8);
   const enemies = ids.map((id) => spawnEnemy(id, state.rng, scale));
+  for (const e of enemies) e.strength += kind === "elite" ? 1 : floor >= 6 ? 1 : 0;
   state.battle = newBattle(state.player, enemies, state.rng);
   state.selectedCard = null;
   const events = [];
@@ -787,7 +788,7 @@ function makeBubbles() {
 function setupScene(scene) {
   newRun(20261213);
   const p = state.player;
-  p.hp = 58; p.gold = 164;
+  p.hp = 48; p.gold = 164;
   p.relics = ["sharkTooth", "coralArmor", "pearlHeart"];
   p.deck.push(makeCard("anchorDrop"), makeCard("brineSplash"), makeCard("prismLens"),
     makeCard("riptide"), makeCard("secondWind"), makeCard("barnacleShell", true));
@@ -804,7 +805,7 @@ function setupScene(scene) {
     state.visited.add(state.currentRoomId);
     startBattle("boss", 8);
     const b = state.battle;
-    b.enemies[0].hp = 112;
+    b.enemies[0].hp = 134;
     b.enemies[0].brine = 4;
     b.enemies[0].vulnerable = 1;
     b.enemies[0].charging = true;
@@ -831,8 +832,8 @@ function setupScene(scene) {
   // A lively mid-battle: two intents to read, statuses ticking, combo in hand.
   if (b.enemies[0]) { b.enemies[0].hp = Math.ceil(b.enemies[0].maxHp * 0.62); b.enemies[0].brine = 3; b.enemies[0].vulnerable = 1; }
   if (b.enemies[1]) { b.enemies[1].hp = Math.ceil(b.enemies[1].maxHp * 0.8); b.enemies[1].block = 6; }
-  b.hand = [makeCard("anchorDrop"), makeCard("brineNeedle"), makeCard("tideGuard"),
-    makeCard("prismLens"), makeCard("emberToss")];
+  b.hand = [makeCard("focusBeam"), makeCard("igniteMark"), makeCard("shadowRiposte"),
+    makeCard("boilBrine"), makeCard("coronaFall")];
   b.block = 8; b.radiance = 1; b.energy = 3; b.turn = 3;
   b.light = 6;
   setLog("");
