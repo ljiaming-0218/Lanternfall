@@ -7,7 +7,7 @@ export const ROOM_TYPES = {
   battle:   { icon: "swords", label: "Battle",   blurb: "Something nests here." },
   elite:    { icon: "skull", label: "Elite",    blurb: "A champion of the deep. Rich rewards." },
   rest:     { icon: "lantern", label: "Rest",     blurb: "An air pocket. Heal or upgrade a card." },
-  shop:     { icon: "divingBell", label: "Shop",     blurb: "The tide-merchant trades in shells." },
+  shop:     { icon: "divingBell", label: "Shop",     blurb: "The tide-merchant trades in gold." },
   treasure: { icon: "chest", label: "Treasure", blurb: "A drowned strongbox, unguarded." },
   mystery:  { icon: "question", label: "Mystery",  blurb: "A strange glow. Risk and reward." },
   boss:     { icon: "bossEye", label: "BOSS",     blurb: "The Maw That Swallowed the Moon." },

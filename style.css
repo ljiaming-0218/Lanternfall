@@ -243,7 +243,8 @@ button { font-family: inherit; cursor: pointer; color: var(--ink); }
 #reward-cards .card:hover { transform: translateY(-14px) scale(1.06) !important; }
 .room-panel, .end-panel { max-width: 820px; }
 #room-art, #end-art { font-size: 84px; line-height: 1.2; text-shadow: 0 12px 30px rgba(0,0,0,.6); }
-#room-text, #end-text, #reward-text { font-size: 16.5px; line-height: 1.55; color: #d9f2ff; max-width: 640px; margin: 6px auto; }
+#room-text, #reward-text { font-size: 16.5px; line-height: 1.55; color: #d9f2ff; max-width: 640px; margin: 6px auto; }
+#end-text { font-size: 16.5px; line-height: 1.55; color: #d9f2ff; max-width: 700px; margin: 6px auto; text-wrap: balance; }
 #room-options { display: flex; flex-direction: column; gap: 11px; align-items: center; margin-top: 16px; }
 .room-option { width: min(560px, 92%); text-align: left; display: flex; gap: 14px; align-items: center;
   background: linear-gradient(180deg, rgba(22,88,128,.95), rgba(10,52,80,.95));

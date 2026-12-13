@@ -31,7 +31,7 @@ const state = {
   reward: null, stats: null, overlayPick: null,
   roomRender: null, roomData: null, endWon: false, overlayKind: null,
   deep: 0, deepPick: 0, tutorial: false, battleFloor: 0, harvested: null, touchPreviewUid: null,
-  daily: null, dailyResult: null, runStartedAt: null, elapsedBeforeMs: 0, endRecorded: false,
+  daily: null, dailyResult: null, dailyMetaSnapshot: null, runStartedAt: null, elapsedBeforeMs: 0, endRecorded: false,
 };
 
 /* ------------------------------------------------------- meta + save (P0) */
@@ -196,6 +196,7 @@ function continueRun() {
   state.deep = save.deep || 0;
   state.daily = save.daily || null;
   state.dailyResult = null;
+  state.dailyMetaSnapshot = null;
   state.endRecorded = false;
   state.elapsedBeforeMs = save.elapsedMs || 0;
   state.runStartedAt = Date.now();
@@ -233,6 +234,7 @@ function newRun(seed, deep = 0, opts = {}) {
   state.deep = deep;
   state.daily = opts.daily || null;
   state.dailyResult = null;
+  state.dailyMetaSnapshot = null;
   state.endRecorded = false;
   state.elapsedBeforeMs = 0;
   state.runStartedAt = Date.now();
@@ -1171,7 +1173,7 @@ function computeDailyResult(won) {
  *  dailyBest / streak; practice replays leave both untouched. */
 function recordDailyResult(result) {
   const dailyMeta = loadDailyMeta();
-  if (state.daily.official && !state.sceneMode) {
+  if (state.daily.official) {
     if (result.score > dailyMeta.dailyBest) {
       dailyMeta.dailyBest = result.score;
       dailyMeta.bestDate = state.daily.dateKey;
@@ -1182,14 +1184,17 @@ function recordDailyResult(result) {
     dailyMeta.lastCompletedDate = state.daily.dateKey;
     dailyMeta.officialCompletedDate = state.daily.dateKey;
     dailyMeta.lastScore = result.score;
-    saveDailyMeta(dailyMeta);
+    // Persist BEFORE the end screen renders (scene previews compute the
+    // same updated best/streak but must not pollute the real save).
+    if (!state.sceneMode) saveDailyMeta(dailyMeta);
   }
+  state.dailyMetaSnapshot = dailyMeta;
   return dailyMeta;
 }
 function dailyReportText() {
   const r = state.dailyResult;
   if (!r || !state.daily) return "";
-  const dailyMeta = loadDailyMeta();
+  const dailyMeta = state.dailyMetaSnapshot || loadDailyMeta();
   const mode = t(state.daily.official ? "dailyOfficial" : "dailyPractice");
   const lines = [
     t("reportTitle", { date: state.daily.dateKey, mode }),
@@ -1242,11 +1247,12 @@ function renderEnd(won) {
   $("end-art").innerHTML = iconSvg(won ? "lantern" : "grave", "icon room-icon");
   $("end-text").innerHTML = t(won ? "endWinText" : "endLoseText");
   $("btn-again").textContent = t(state.daily ? "dailyAgain" : "newRun");
+  $("btn-back-menu").textContent = t("backToMenu");
   const dailyBox = $("daily-result");
   const copyBtn = $("btn-copy-report");
   if (state.daily && state.dailyResult) {
     const r = state.dailyResult;
-    const dailyMeta = loadDailyMeta();
+    const dailyMeta = state.dailyMetaSnapshot || loadDailyMeta();
     const mode = t(state.daily.official ? "dailyOfficial" : "dailyPractice");
     dailyBox.innerHTML =
       `<div>${t("dailyResultTitle", { date: state.daily.dateKey, mode })} · ` +
@@ -1257,7 +1263,8 @@ function renderEnd(won) {
         : t("dailyBreakLose", { floor: r.floor })}</div>` +
       `<div class="daily-meta">${t("dailyMetaLine",
         { best: dailyMeta.dailyBest, streak: dailyMeta.streak })}` +
-      (state.daily.official ? "" : ` · ${t("dailyPracticeNote")}`) + `</div>`;
+      (state.daily.official ? "" : ` · ${t("dailyPracticeNote")}`) +
+      (state.sceneMode ? ` · ${t("dailySampleNote")}` : "") + `</div>`;
     dailyBox.classList.remove("hidden");
     copyBtn.textContent = t("copyReport");
     copyBtn.classList.remove("hidden");
@@ -1624,6 +1631,10 @@ $("btn-abandon").addEventListener("click", () => { clearRunSave(); renderTitle()
 $("btn-skip-tutorial").addEventListener("click", () => { endTutorial(); renderBattle(); });
 $("btn-again").addEventListener("click", () => {
   if (state.daily) startDaily(); else startFromTitle();
+});
+$("btn-back-menu").addEventListener("click", () => {
+  state.daily = null; state.dailyResult = null; state.dailyMetaSnapshot = null;
+  showScreen("title"); renderTitle();
 });
 $("btn-endturn").addEventListener("click", endTurn);
 $("btn-dial").addEventListener("click", doDial);
