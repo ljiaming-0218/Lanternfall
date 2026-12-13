@@ -940,6 +940,24 @@ body::after {
 .deep-btn.deep-active { background: rgba(255,180,64,.22); border-color: #ffca7a; color: #ffe2a8; }
 .deep-btn:disabled { opacity: .38; cursor: not-allowed; }
 #deep-desc { margin: 2px 0 0; font-size: 13px; opacity: .82; min-height: 18px; }
+#daily-panel { margin: 12px auto 0; max-width: 560px; padding: 10px 14px 8px;
+  border: 1px solid rgba(94,234,212,.38); border-radius: 14px;
+  background: rgba(8,32,52,.62); }
+.daily-btn { font-size: 17px; padding: 10px 24px; }
+#daily-info { margin: 8px 0 0; color: #ffe2a8; font-weight: 800; font-size: 14px; }
+#daily-status { margin: 3px 0 0; color: var(--dim); font-size: 13px; line-height: 1.45; }
+#daily-result { max-width: 640px; margin: 14px auto 0; padding: 13px 18px;
+  border: 1.5px solid rgba(255,202,122,.65); border-radius: 14px;
+  background: rgba(16,52,84,.78); color: #eaf6ff; line-height: 1.5; }
+#daily-result.hidden { display: none; }
+#daily-result .daily-score { font-size: 30px; font-weight: 950; color: var(--gold);
+  letter-spacing: 1px; margin: 2px 0; }
+#daily-result .daily-break { font-size: 14px; color: #cfeaff; }
+#daily-result .daily-meta { font-size: 13px; color: var(--dim); margin-top: 4px; }
+#btn-copy-report { display: block; margin: 0 auto 14px; }
+#btn-copy-report.hidden { display: none; }
+.daily-report-text { white-space: pre-wrap; text-align: left; font: inherit;
+  line-height: 1.6; color: #eaf6ff; user-select: text; }
 #tutorial-banner { display: flex; gap: 12px; align-items: center; justify-content: center;
   max-width: 880px; margin: 4px auto 2px; padding: 8px 14px; border-radius: 10px;
   background: rgba(8,24,40,.88); border: 1px solid rgba(255,202,122,.55);

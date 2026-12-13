@@ -88,6 +88,11 @@
       </div>
       <button id="btn-continue" class="big-btn hidden" type="button">Continue</button>
       <button id="btn-start" class="big-btn" type="button">Begin the Descent</button>
+      <div id="daily-panel">
+        <button id="btn-daily" class="big-btn daily-btn" type="button">Daily Challenge — official run</button>
+        <p id="daily-info"></p>
+        <p id="daily-status"></p>
+      </div>
       <div id="deep-select" aria-label="Deep dive difficulty">
         <span id="deep-label">DEEP DIVE</span>
         <div id="deep-buttons"></div>
@@ -186,7 +191,9 @@
       <h2 id="end-title">The lamp goes out…</h2>
       <div id="end-art"></div>
       <p id="end-text"></p>
+      <div id="daily-result" class="hidden"></div>
       <div id="end-stats"></div>
+      <button id="btn-copy-report" class="ghost-btn hidden" type="button">Copy report</button>
       <button id="btn-again" class="big-btn" type="button">New Run</button>
     </div>
   </section>

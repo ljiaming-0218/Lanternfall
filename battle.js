@@ -17,7 +17,9 @@ export function newBattle(player, enemies, rng, opts = {}) {
     radiance: player.relics.includes("stormGlass") ? 1 : 0,
     ward: 0, storm: 0, weak: 0, vulnerable: 0,
     // Start light: 5 normally, Deep-3 starts at 3, Phosphor Lamp at 2.
-    light: player.relics.includes("phosphorLamp") ? 2 : (opts.deep >= 3 ? 3 : 5),
+    // A daily modifier may pin it (Dim Start 2 / Blazing Start 8).
+    light: opts.startLight ?? (player.relics.includes("phosphorLamp") ? 2 : (opts.deep >= 3 ? 3 : 5)),
+    dailyModifier: opts.dailyModifier || null,
     maxLight: 10 + (player.maxLightBonus || 0),
     dimSkillUsed: false, // Lantern Light 0..10 — see lightTier/lightBonus below
     cardsPlayed: 0, deep: opts.deep || 0, relics: [...player.relics],
@@ -106,6 +108,7 @@ function checkWatch(battle, prevLight, events) {
 }
 export function dialLimit(battle) {
   let n = battle.relics && battle.relics.includes("brassDial") ? 2 : 1;
+  if (battle.dailyModifier === "doubleShift") n += 1; // daily: Shift twice
   if (battle.deep >= 3 && battle.turn === 1) n += 1; // Deep-3: free extra dial on turn 1
   return n;
 }

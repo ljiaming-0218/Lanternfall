@@ -31,11 +31,81 @@ const state = {
   reward: null, stats: null, overlayPick: null,
   roomRender: null, roomData: null, endWon: false, overlayKind: null,
   deep: 0, deepPick: 0, tutorial: false, battleFloor: 0, harvested: null, touchPreviewUid: null,
+  daily: null, dailyResult: null, runStartedAt: null, elapsedBeforeMs: 0, endRecorded: false,
 };
 
 /* ------------------------------------------------------- meta + save (P0) */
 const META_KEY = "lanternfall-meta-v1";
 const RUN_KEY = "lanternfall-run-v1";
+const DAILY_KEY = "lanternfall-daily-v1";
+/** Daily modifiers rotate by UTC day number (see dailyInfoFor). */
+const DAILY_MODIFIERS = ["dimStart", "doubleShift", "extraElite",
+  "blazingStart", "ironKeeper", "glassKeeper"];
+const modifierName = (id) => t("mod" + id[0].toUpperCase() + id.slice(1));
+const modifierDesc = (id) => t("mod" + id[0].toUpperCase() + id.slice(1) + "Desc");
+/** FNV-1a + avalanche: stable string -> uint32 seed across sessions. */
+function hashSeed(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  h ^= h >>> 16; h = Math.imul(h, 0x7feb352d);
+  h ^= h >>> 15; h = Math.imul(h, 0x846ca68b);
+  h ^= h >>> 16;
+  return (h >>> 0) || 1;
+}
+/** UTC calendar day as YYYYMMDD — the daily challenge identity. */
+function utcDateKey(date = new Date()) {
+  return `${date.getUTCFullYear()}${String(date.getUTCMonth() + 1).padStart(2, "0")}` +
+    String(date.getUTCDate()).padStart(2, "0");
+}
+function dateKeyToUtcMs(key) {
+  return Date.UTC(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6, 8));
+}
+function shiftDateKey(key, days) {
+  return utcDateKey(new Date(dateKeyToUtcMs(key) + days * 86400000));
+}
+/** Everything about a day's challenge derives from its YYYYMMDD key:
+ *  hashed seed (map / drops / boss) + modifier rotating by day number. */
+function dailyInfoFor(dateKey = utcDateKey()) {
+  const seed = hashSeed(`Lanternfall:${dateKey}`);
+  const dayNumber = Math.floor(dateKeyToUtcMs(dateKey) / 86400000);
+  const modifier = DAILY_MODIFIERS[((dayNumber % DAILY_MODIFIERS.length)
+    + DAILY_MODIFIERS.length) % DAILY_MODIFIERS.length];
+  const bossId = makeRng(hashSeed(`Lanternfall:${dateKey}:boss`))() < 0.5
+    ? "maw" : "fallenKeeper";
+  return { dateKey, seed, modifier, bossId };
+}
+function defaultDailyMeta() {
+  return { dailyBest: 0, bestDate: null, streak: 0,
+    officialDate: null, officialCompletedDate: null,
+    lastCompletedDate: null, lastScore: null };
+}
+function loadDailyMeta() {
+  try {
+    const raw = localStorage.getItem(DAILY_KEY);
+    if (raw) return { ...defaultDailyMeta(), ...JSON.parse(raw) };
+  } catch { /* private mode / corrupt */ }
+  return defaultDailyMeta();
+}
+function saveDailyMeta(dailyMeta) {
+  try { localStorage.setItem(DAILY_KEY, JSON.stringify(dailyMeta)); } catch { /* ignore */ }
+}
+/** Independent deterministic stream for one daily subsystem (reward draft,
+ *  shop stock, a room's encounter...), so drops stay fixed for the day
+ *  regardless of the route taken or rng spent elsewhere. */
+function dailyStream(label) {
+  return makeRng(hashSeed(`Lanternfall:${state.daily.dateKey}:${label}`));
+}
+function currentElapsedMs() {
+  return state.elapsedBeforeMs
+    + (state.runStartedAt ? Math.max(0, Date.now() - state.runStartedAt) : 0);
+}
+function formatElapsed(ms) {
+  const sec = Math.floor(ms / 1000);
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
 const RELIC_UNLOCKS = { // window relics unlock from lifetime meta stats
   crackedLens: (m) => m.stats.battlesWon >= 1,
   brassDial: (m) => m.stats.dials >= 3,
@@ -97,7 +167,8 @@ function saveRun(screen) {
   try {
     localStorage.setItem(RUN_KEY, JSON.stringify({
       v: 1, screen, seed: state.seed, rngState: state.rng.getState ? state.rng.getState() : null,
-      deep: state.deep, player: { ...state.player, deck: state.player.deck.map(serializeCard) },
+      deep: state.deep, daily: state.daily, elapsedMs: currentElapsedMs(),
+      player: { ...state.player, deck: state.player.deck.map(serializeCard) },
       floors: state.map.floors, currentRoomId: state.currentRoomId,
       visited: [...state.visited], stats: state.stats, battleKind: state.battleKind,
       reward: state.reward ? { ...state.reward, choices: state.reward.choices.map(serializeCard) } : null,
@@ -123,13 +194,19 @@ function continueRun() {
   state.rng = makeRng(save.seed);
   if (save.rngState != null && state.rng.setState) state.rng.setState(save.rngState);
   state.deep = save.deep || 0;
+  state.daily = save.daily || null;
+  state.dailyResult = null;
+  state.endRecorded = false;
+  state.elapsedBeforeMs = save.elapsedMs || 0;
+  state.runStartedAt = Date.now();
   state.player = { ...save.player, deck: save.player.deck.map(reviveCard) };
   state.player.gold = Math.min(state.player.gold || 0, GOLD_CAP);
   state.map = { floors: save.floors,
     nodes: new Map(save.floors.flat().map((n) => [n.id, n])) };
   state.currentRoomId = save.currentRoomId;
   state.visited = new Set(save.visited);
-  state.stats = save.stats;
+  state.stats = { battlesWon: 0, cardsDrafted: 0, goldEarned: 0, rooms: 0,
+    elites: 0, turns: 0, burns: 0, ...(save.stats || {}) };
   state.battleKind = save.battleKind || "battle";
   state.battle = null; state.tutorial = false; state.harvested = null;
   state.roomData = save.roomData || null;
@@ -151,24 +228,33 @@ function continueRun() {
 /* audio: procedural engine in audio.js (zero assets) */
 
 /* ------------------------------------------------------------------ setup */
-function newRun(seed, deep = 0) {
+function newRun(seed, deep = 0, opts = {}) {
   state.seed = seed;
   state.deep = deep;
+  state.daily = opts.daily || null;
+  state.dailyResult = null;
+  state.endRecorded = false;
+  state.elapsedBeforeMs = 0;
+  state.runStartedAt = Date.now();
   state.rng = makeRng(seed);
-  const hp = deep >= 5 ? 58 : 64;
+  const mod = state.daily?.modifier;
+  let hp = deep >= 5 ? 58 : 64;
+  if (mod === "ironKeeper") hp += 10;
+  if (mod === "glassKeeper") hp -= 8;
   state.player = {
-    hp, maxHp: hp, gold: 99, baseEnergy: 3, maxLightBonus: 0,
-    deck: starterDeck(), relics: [],
+    hp, maxHp: hp, gold: 99, baseEnergy: mod === "glassKeeper" ? 4 : 3,
+    maxLightBonus: 0, deck: starterDeck(), relics: [],
   };
   state.map = generateMap(state.rng);
-  if (deep >= 2) { // one extra Elite on floor 4
+  if (deep >= 2 || mod === "extraElite") { // one extra Elite on floor 4
     const row = state.map.floors[4];
     if (!row.some((n) => n.type === "elite")) row[0].type = "elite";
   }
   state.currentRoomId = null;
   state.visited = new Set();
   state.battle = null;
-  state.stats = { battlesWon: 0, cardsDrafted: 0, goldEarned: 0, rooms: 0, elites: 0 };
+  state.stats = { battlesWon: 0, cardsDrafted: 0, goldEarned: 0, rooms: 0,
+    elites: 0, turns: 0, burns: 0 };
   updateHud();
 }
 
@@ -187,8 +273,10 @@ function updateHud() {
   $("hud-floor").textContent = node
     ? `${t("ascent", { floor: node.floor + 1 })} · ${roomLabel(node.type)}`
     : t("floodedDoor");
-  $("hud-seed").textContent = t("seed", { seed: state.seed })
-    + (state.deep > 0 ? ` · ${t("deepChip", { n: state.deep })}` : "");
+  $("hud-seed").textContent = state.daily
+    ? t("dailyChip", { date: state.daily.dateKey, modifier: modifierName(state.daily.modifier) })
+    : t("seed", { seed: state.seed })
+      + (state.deep > 0 ? ` · ${t("deepChip", { n: state.deep })}` : "");
   $("hud-relics").innerHTML = p.relics.map((id) =>
     `<span class="relic" title="${relicDisplayName(id)}: ${relicDisplayText(id)}">${iconSvg(RELIC_LIBRARY[id].icon)}</span>`).join("");
 }
@@ -266,9 +354,14 @@ function battleBannerText() {
 function startBattle(kind, floor) {
   state.battleKind = kind;
   state.harvested = null;
-  const ids = pickEncounter(state.rng, floor, kind);
+  // Daily: encounter, enemy rolls, shuffle and in-battle randomness all come
+  // from a per-room stream, and the boss is fixed by the date hash.
+  const rng = state.daily
+    ? dailyStream(`battle:${state.currentRoomId || `${kind}${floor}`}`) : state.rng;
+  const ids = state.daily && kind === "boss" ? [state.daily.bossId]
+    : pickEncounter(rng, floor, kind);
   const scale = kind === "boss" ? 0 : Math.floor(floor * 1.8);
-  const enemies = ids.map((id) => spawnEnemy(id, state.rng, scale));
+  const enemies = ids.map((id) => spawnEnemy(id, rng, scale));
   for (const e of enemies) {
     e.strength += kind === "elite" ? 1 : floor >= 6 ? 1 : 0;
     // Deep dive scaling (cumulative): 1:+10% HP (boss excluded),
@@ -278,7 +371,10 @@ function startBattle(kind, floor) {
     if (hpMult !== 1) { e.maxHp = Math.round(e.maxHp * hpMult); e.hp = e.maxHp; }
     if (state.deep >= 2) e.dmgMult = 1.10;
   }
-  state.battle = newBattle(state.player, enemies, state.rng, { deep: state.deep });
+  const mod = state.daily?.modifier;
+  state.battle = newBattle(state.player, enemies, rng, { deep: state.deep,
+    dailyModifier: mod || null,
+    startLight: mod === "dimStart" ? 2 : mod === "blazingStart" ? 8 : undefined });
   state.selectedCard = null;
   state.burnMode = false;
   const events = [];
@@ -286,7 +382,7 @@ function startBattle(kind, floor) {
   state.battleFloor = floor;
   // First-battle tutorial (new players only; meta flag skips it forever):
   // preset hand vs a 22 HP Lantern Guppy telegraphing 5 damage.
-  state.tutorial = !meta.tutorialDone && state.deep === 0 && kind === "battle"
+  state.tutorial = !meta.tutorialDone && !state.daily && state.deep === 0 && kind === "battle"
     && floor === 0 && state.stats.battlesWon === 0 && !state.sceneMode;
   if (state.tutorial) {
     const guppy = state.battle.enemies[0];
@@ -596,6 +692,7 @@ function doBurn(card) {
   const events = [];
   state.burnMode = false;
   if (burnCard(state.player, b, card, events)) {
+    state.stats.burns = (state.stats.burns || 0) + 1;
     harvestCounters();
     sfx.burn();
     presentEvents(events);
@@ -694,6 +791,10 @@ function endTurn() {
 function afterBattleAction() {
   const b = state.battle;
   if (!b.over) return;
+  if (!b.turnsCounted) { // total turns for the daily report, counted once
+    b.turnsCounted = true;
+    state.stats.turns = (state.stats.turns || 0) + b.turn;
+  }
   if (b.won) { sfx.win(); setTimeout(showReward, 950); }
   else { sfx.lose(); setTimeout(() => showEnd(false), 1100); }
 }
@@ -761,11 +862,12 @@ function floatNumber(event) {
 }
 
 /* ---------------------------------------------------------------- reward */
-function randomUnownedRelic() {
+function randomUnownedRelic(rng = state.rng) {
   const owned = new Set(state.player.relics);
+  // Daily drops ignore meta unlocks so the day's relics are the same for all.
   const pool = Object.keys(RELIC_LIBRARY).filter((id) => !owned.has(id)
-    && (!RELIC_LIBRARY[id].window || meta.unlockedRelics.includes(id)));
-  return pool.length ? pool[Math.floor(state.rng() * pool.length)] : null;
+    && (state.daily || !RELIC_LIBRARY[id].window || meta.unlockedRelics.includes(id)));
+  return pool.length ? pool[Math.floor(rng() * pool.length)] : null;
 }
 
 function grantRelic(id) {
@@ -791,14 +893,16 @@ function showReward() {
     healKeeper(p, 4, events, t("srcPearlHeart"));
   }
   if (kind === "boss") { showEnd(true); return; }
-  let gold = kind === "elite" ? 55 + Math.floor(state.rng() * 30)
-    : 18 + Math.floor(state.rng() * 16);
+  const rng = state.daily
+    ? dailyStream(`reward:${state.currentRoomId || kind}`) : state.rng;
+  let gold = kind === "elite" ? 55 + Math.floor(rng() * 30)
+    : 18 + Math.floor(rng() * 16);
   if (p.relics.includes("luckyShell")) gold = Math.floor(gold * 1.5);
   gold = gainGold(p, gold); // capped at 120; reward text shows actual gain
   state.stats.goldEarned += gold;
-  const relicId = kind === "elite" ? randomUnownedRelic() : null;
+  const relicId = kind === "elite" ? randomUnownedRelic(rng) : null;
   if (relicId) grantRelic(relicId);
-  state.reward = { choices: draftChoices(state.rng, 3, kind === "elite"), gold, relicId, kind };
+  state.reward = { choices: draftChoices(rng, 3, kind === "elite"), gold, relicId, kind };
   renderReward();
   saveRun("reward");
 }
@@ -881,10 +985,12 @@ function renderRest() {
 
 const shopPrice = (base) => Math.round(base * (state.deep >= 4 ? 1.15 : 1));
 function rollShopStock() {
+  const rng = state.daily
+    ? dailyStream(`shop:${state.currentRoomId || "shop"}`) : state.rng;
   const priceOf = (card) => shopPrice({ common: 45, uncommon: 70, rare: 115 }[CARD_LIBRARY[card.id].rarity] || 60);
   return {
-    cards: draftChoices(state.rng, 3).map((card) => ({ card, price: priceOf(card), sold: false })),
-    relicId: randomUnownedRelic(), relicPrice: shopPrice(150), relicSold: false,
+    cards: draftChoices(rng, 3).map((card) => ({ card, price: priceOf(card), sold: false })),
+    relicId: randomUnownedRelic(rng), relicPrice: shopPrice(150), relicSold: false,
     removalUsed: false,
   };
 }
@@ -961,7 +1067,8 @@ function renderShop() {
 function renderTreasure() {
   state.roomRender = renderTreasure;
   const p = state.player;
-  if (!state.roomData) state.roomData = { relicId: randomUnownedRelic() };
+  if (!state.roomData) state.roomData = { relicId: randomUnownedRelic(state.daily
+    ? dailyStream(`treasure:${state.currentRoomId || "treasure"}`) : state.rng) };
   const relicId = state.roomData.relicId;
   roomShell(t("treasureTitle"), "chest", t("treasureText"));
   if (relicId) {
@@ -982,10 +1089,12 @@ function renderTreasure() {
 
 /** Six cost events (? rooms): every reward has a price. One is rolled per
  *  mystery room and stored in roomData so saves/language switches keep it. */
+const eventRng = (key) => state.daily
+  ? dailyStream(`event:${state.currentRoomId || "mystery"}:${key}`) : state.rng;
 const COST_EVENTS = [
   { key: "Blood", icon: "heart",
     can: (p) => p.hp > 12, // locked when hp <= cost: never suicide
-    apply: (p) => { p.hp -= 12; const id = randomUnownedRelic();
+    apply: (p) => { p.hp -= 12; const id = randomUnownedRelic(eventRng("Blood"));
       if (id) grantRelic(id); else state.stats.goldEarned += gainGold(p, 90); } },
   { key: "Wick", icon: "lantern",
     can: (p) => p.deck.length > 5,
@@ -997,13 +1106,14 @@ const COST_EVENTS = [
   { key: "Mirror", icon: "orb",
     can: (p) => p.hp > 10 && p.deck.some((c) => !c.up), // hp <= cost locked
     apply: (p) => { p.hp -= 10;
+      const rng = eventRng("Mirror");
       const pool = p.deck.filter((c) => !c.up);
       for (let i = 0; i < 2 && pool.length; i++)
-        pool.splice(Math.floor(state.rng() * pool.length), 1)[0].up = true; } },
+        pool.splice(Math.floor(rng() * pool.length), 1)[0].up = true; } },
   { key: "Brine", icon: "wave",
     can: () => true,
     apply: (p) => { p.deck.push(makeCard("drownedJunk"));
-      const rare = draftChoices(state.rng, 1, true)[0];
+      const rare = draftChoices(eventRng("Brine"), 1, true)[0];
       p.deck.push(rare); state.stats.cardsDrafted++;
       const events = []; healKeeper(p, 10, events, t("evBrineTitle")); } },
   { key: "Tithe", icon: "shell",
@@ -1017,7 +1127,7 @@ function renderMystery() {
   const p = state.player;
   if (!state.roomData || state.roomData.event === undefined)
     state.roomData = { ...(state.roomData || {}),
-      event: Math.floor(state.rng() * COST_EVENTS.length) };
+      event: Math.floor((state.daily ? dailyStream(`mystery:${state.currentRoomId || "mystery"}`) : state.rng)() * COST_EVENTS.length) };
   const ev = COST_EVENTS[state.roomData.event % COST_EVENTS.length];
   roomShell(t("ev" + ev.key + "Title"), ev.icon, t("ev" + ev.key + "Text"));
   roomOption(ev.icon, t("ev" + ev.key + "Opt"), t("ev" + ev.key + "Sub"), () => {
@@ -1042,31 +1152,149 @@ function renderMystery() {
 }
 
 /* -------------------------------------------------------------------- end */
-function showEnd(won) {
-  state.endWon = won;
-  harvestCounters();
-  if (state.tutorial) endTutorial();
-  if (won) {
-    meta.stats.wins++;
-    meta.deepBest = Math.max(meta.deepBest, state.deep);
-    if (state.deep >= meta.deepUnlocked && meta.deepUnlocked < 5)
-      meta.deepUnlocked = state.deep + 1;
+/** Daily score. Win: 500 + remaining HP x10 + gold held + speed + no-burn.
+ *  Speed: 300 points decaying 1 per 5 seconds of run time (floor 0).
+ *  Defeat: Ascent reached x40. */
+function computeDailyResult(won) {
+  const p = state.player;
+  const node = state.currentRoomId ? state.map.nodes.get(state.currentRoomId) : null;
+  const floor = won ? 9 : (node ? node.floor + 1 : 1);
+  const elapsedMs = currentElapsedMs();
+  const speed = won ? Math.max(0, 300 - Math.floor(elapsedMs / 5000)) : 0;
+  const noBurn = won && !(state.stats.burns > 0) ? 150 : 0;
+  const score = won ? 500 + p.hp * 10 + p.gold + speed + noBurn : floor * 40;
+  return { won, floor, score, speed, noBurn, elapsedMs,
+    hp: p.hp, maxHp: p.maxHp, gold: p.gold,
+    turns: state.stats.turns || 0, burns: state.stats.burns || 0 };
+}
+/** Record a finished daily run. Only the day's first (official) run updates
+ *  dailyBest / streak; practice replays leave both untouched. */
+function recordDailyResult(result) {
+  const dailyMeta = loadDailyMeta();
+  if (state.daily.official && !state.sceneMode) {
+    if (result.score > dailyMeta.dailyBest) {
+      dailyMeta.dailyBest = result.score;
+      dailyMeta.bestDate = state.daily.dateKey;
+    }
+    dailyMeta.streak = dailyMeta.lastCompletedDate === shiftDateKey(state.daily.dateKey, -1)
+      ? dailyMeta.streak + 1
+      : dailyMeta.lastCompletedDate === state.daily.dateKey ? dailyMeta.streak : 1;
+    dailyMeta.lastCompletedDate = state.daily.dateKey;
+    dailyMeta.officialCompletedDate = state.daily.dateKey;
+    dailyMeta.lastScore = result.score;
+    saveDailyMeta(dailyMeta);
   }
-  refreshUnlocks();
-  clearRunSave();
+  return dailyMeta;
+}
+function dailyReportText() {
+  const r = state.dailyResult;
+  if (!r || !state.daily) return "";
+  const dailyMeta = loadDailyMeta();
+  const mode = t(state.daily.official ? "dailyOfficial" : "dailyPractice");
+  const lines = [
+    t("reportTitle", { date: state.daily.dateKey, mode }),
+    t("reportModifier", { modifier: modifierName(state.daily.modifier),
+      desc: modifierDesc(state.daily.modifier) }),
+    r.won ? t("reportWin", { score: r.score })
+      : t("reportLose", { floor: r.floor, score: r.score }),
+    r.won ? t("reportBreakWin", { hp: r.hp, gold: r.gold, speed: r.speed, noBurn: r.noBurn })
+      : t("reportBreakLose", { floor: r.floor }),
+    t("reportStats", { hp: r.hp, maxHp: r.maxHp, gold: r.gold,
+      time: formatElapsed(r.elapsedMs), turns: r.turns, burns: r.burns }),
+    t("reportMeta", { best: dailyMeta.dailyBest, streak: dailyMeta.streak }),
+  ];
+  return lines.join("\n");
+}
+async function copyDailyReport() {
+  const text = dailyReportText();
+  if (!text) return;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(t("reportCopied"));
+    return;
+  } catch { /* clipboard API unavailable: fall back to a temp textarea */ }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    if (ok) { toast(t("reportCopied")); return; }
+  } catch { /* fall through to manual copy */ }
+  // Last resort: show the report selected, ready for manual copy.
+  const escaped = text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+  openOverlay(t("copyReport"), `<pre class="daily-report-text">${escaped}</pre>`, "dailyReport");
+  const pre = document.querySelector(".daily-report-text");
+  if (pre) {
+    const range = document.createRange();
+    range.selectNodeContents(pre);
+    const sel = window.getSelection();
+    sel.removeAllRanges(); sel.addRange(range);
+  }
+  toast(t("reportCopyFailed"));
+}
+function renderEnd(won) {
   const p = state.player;
   const s = state.stats;
   $("end-title").textContent = t(won ? "endWinTitle" : "endLoseTitle");
   $("end-art").innerHTML = iconSvg(won ? "lantern" : "grave", "icon room-icon");
   $("end-text").innerHTML = t(won ? "endWinText" : "endLoseText");
-  $("btn-again").textContent = t("newRun");
+  $("btn-again").textContent = t(state.daily ? "dailyAgain" : "newRun");
+  const dailyBox = $("daily-result");
+  const copyBtn = $("btn-copy-report");
+  if (state.daily && state.dailyResult) {
+    const r = state.dailyResult;
+    const dailyMeta = loadDailyMeta();
+    const mode = t(state.daily.official ? "dailyOfficial" : "dailyPractice");
+    dailyBox.innerHTML =
+      `<div>${t("dailyResultTitle", { date: state.daily.dateKey, mode })} · ` +
+      `${modifierName(state.daily.modifier)}</div>` +
+      `<div class="daily-score">${t("dailyScore", { score: r.score })}</div>` +
+      `<div class="daily-break">${r.won
+        ? t("dailyBreakWin", { hp: r.hp, gold: r.gold, speed: r.speed, noBurn: r.noBurn })
+        : t("dailyBreakLose", { floor: r.floor })}</div>` +
+      `<div class="daily-meta">${t("dailyMetaLine",
+        { best: dailyMeta.dailyBest, streak: dailyMeta.streak })}` +
+      (state.daily.official ? "" : ` · ${t("dailyPracticeNote")}`) + `</div>`;
+    dailyBox.classList.remove("hidden");
+    copyBtn.textContent = t("copyReport");
+    copyBtn.classList.remove("hidden");
+  } else {
+    dailyBox.classList.add("hidden");
+    copyBtn.classList.add("hidden");
+  }
   $("end-stats").innerHTML = [
     t("statBattles", { n: s.battlesWon }), t("statElites", { n: s.elites }),
     t("statDeck", { n: p.deck.length }), t("statDrafted", { n: s.cardsDrafted }),
     t("statGold", { n: s.goldEarned }), t("statRelics", { n: p.relics.length }),
-    `HP: ${p.hp}/${p.maxHp}`, t("seed", { seed: state.seed }),
+    `HP: ${p.hp}/${p.maxHp}`,
+    state.daily ? t("dailyChip", { date: state.daily.dateKey,
+      modifier: modifierName(state.daily.modifier) }) : t("seed", { seed: state.seed }),
   ].map((x) => `<span>${x}</span>`).join("");
   showScreen("end");
+}
+function showEnd(won) {
+  state.endWon = won;
+  if (!state.endRecorded) { // record once; language switches only re-render
+    state.endRecorded = true;
+    harvestCounters();
+    if (state.tutorial) endTutorial();
+    if (won && !state.sceneMode) {
+      meta.stats.wins++;
+      meta.deepBest = Math.max(meta.deepBest, state.deep);
+      if (state.deep >= meta.deepUnlocked && meta.deepUnlocked < 5)
+        meta.deepUnlocked = state.deep + 1;
+    }
+    refreshUnlocks();
+    clearRunSave();
+    if (state.daily) {
+      state.dailyResult = computeDailyResult(won);
+      recordDailyResult(state.dailyResult);
+    }
+  }
+  renderEnd(won);
 }
 
 /* ---------------------------------------------------------------- overlay */
@@ -1173,6 +1401,31 @@ function startFromTitle() {
   toast(t("chooseRoom"));
 }
 
+/** Start today's Daily Challenge. The first run started each UTC day is the
+ *  official score run (locked at start, so quitting cannot reroll it);
+ *  later same-day runs are practice. An unfinished saved daily resumes. */
+function startDaily() {
+  const info = dailyInfoFor();
+  const save = loadRunSave();
+  if (save?.daily?.dateKey === info.dateKey && save.screen !== "end") {
+    continueRun();
+    return;
+  }
+  const dailyMeta = loadDailyMeta();
+  const official = dailyMeta.officialDate !== info.dateKey;
+  if (official) {
+    dailyMeta.officialDate = info.dateKey;
+    saveDailyMeta(dailyMeta);
+  }
+  meta.stats.runs++;
+  saveMeta();
+  clearRunSave();
+  newRun(info.seed, 0, { daily: { ...info, official } });
+  renderMap();
+  toast(t("dailyToast", { date: info.dateKey,
+    modifier: modifierName(info.modifier), desc: modifierDesc(info.modifier) }));
+}
+
 /** Title screen: Continue button + Deep Dive selector (0-5, meta-gated). */
 function renderTitle() {
   const save = loadRunSave();
@@ -1187,6 +1440,19 @@ function renderTitle() {
       hp: save.player.hp, maxHp: save.player.maxHp })
       + (save.deep > 0 ? ` · ${t("deepChip", { n: save.deep })}` : "");
   }
+  const info = dailyInfoFor();
+  const dailyMeta = loadDailyMeta();
+  const savedDaily = save?.daily?.dateKey === info.dateKey;
+  const officialAvailable = dailyMeta.officialDate !== info.dateKey;
+  $("btn-daily").textContent = t(savedDaily ? "dailyContinue"
+    : officialAvailable ? "dailyStart" : "dailyPracticeStart");
+  $("daily-info").textContent = t("dailyInfo", { date: info.dateKey,
+    modifier: modifierName(info.modifier), desc: modifierDesc(info.modifier) });
+  $("daily-status").textContent =
+    t(officialAvailable || savedDaily ? "dailyStatusOfficial" : "dailyStatusPractice")
+    + " " + (dailyMeta.dailyBest > 0
+      ? t("dailyBestStreak", { best: dailyMeta.dailyBest, streak: dailyMeta.streak })
+      : t("dailyNoBest", { streak: dailyMeta.streak }));
   $("deep-label").textContent = t("deepLabel");
   const wrap = $("deep-buttons");
   wrap.innerHTML = "";
@@ -1234,6 +1500,22 @@ function makeBubbles() {
 /** ?scene=battle|map|reward|deck|boss jumps to a rich mid-run moment (for
  *  screenshots and quick testing). Without it, the title screen opens. */
 function setupScene(scene) {
+  if (scene === "daily-end" || scene === "daily-lose") {
+    const info = dailyInfoFor();
+    newRun(info.seed, 0, { daily: { ...info, official: true } });
+    const won = scene === "daily-end";
+    state.currentRoomId = state.map.floors[won ? 8 : 5][0].id;
+    state.visited.add(state.currentRoomId);
+    state.player.hp = won ? 38 : 0;
+    state.player.gold = 87;
+    state.player.relics = ["charredWick", "crackedLens"];
+    state.stats = { battlesWon: won ? 8 : 5, cardsDrafted: 6, goldEarned: 214,
+      rooms: won ? 9 : 6, elites: 1, turns: 34, burns: 0 };
+    state.elapsedBeforeMs = 8 * 60000 + 24000; // 8:24 -> speed 200
+    state.runStartedAt = Date.now();
+    showEnd(won);
+    return;
+  }
   if (scene === "tutorial") {
     meta.tutorialDone = false;
     newRun(20261213);
@@ -1335,10 +1617,14 @@ function setupScene(scene) {
 
 /* ------------------------------------------------------------------- boot */
 $("btn-start").addEventListener("click", startFromTitle);
+$("btn-daily").addEventListener("click", startDaily);
+$("btn-copy-report").addEventListener("click", copyDailyReport);
 $("btn-continue").addEventListener("click", continueRun);
 $("btn-abandon").addEventListener("click", () => { clearRunSave(); renderTitle(); });
 $("btn-skip-tutorial").addEventListener("click", () => { endTutorial(); renderBattle(); });
-$("btn-again").addEventListener("click", startFromTitle);
+$("btn-again").addEventListener("click", () => {
+  if (state.daily) startDaily(); else startFromTitle();
+});
 $("btn-endturn").addEventListener("click", endTurn);
 $("btn-dial").addEventListener("click", doDial);
 $("btn-burn").addEventListener("click", toggleBurnMode);
