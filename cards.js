@@ -319,7 +319,7 @@ export function relicDisplayText(id) {
 export function needsTarget(card) {
   const d = cardDef(card);
   if (d.all || d.brineAll) return false;
-  return Boolean(d.dmg || d.brine || d.vulnerable || d.target === "enemy" || d.igniteMark || d.boilBrine || d.rotSpread || d.saltCrystal || d.tideBalance);
+  return Boolean(d.dmg || d.mirror || d.brine || d.vulnerable || d.target === "enemy" || d.igniteMark || d.boilBrine || d.rotSpread || d.saltCrystal || d.tideBalance);
 }
 
 /** Weighted draft pool: commons are frequent, rares are a celebration. */

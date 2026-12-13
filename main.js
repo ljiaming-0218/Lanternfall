@@ -226,10 +226,29 @@ function continueRun() {
   state.runStartedAt = Date.now();
   state.player = { ...save.player, deck: save.player.deck.map(reviveCard) };
   state.player.gold = Math.min(state.player.gold || 0, GOLD_CAP);
-  state.map = { floors: save.floors,
-    nodes: new Map(save.floors.flat().map((n) => [n.id, n])) };
-  state.currentRoomId = save.currentRoomId;
-  state.visited = new Set(save.visited);
+  // Migrate pre-15-floor / malformed saves: regenerate the tower and
+  // re-seat the player at the proportional depth, keeping deck/HP/gold.
+  const floorsOk = Array.isArray(save.floors) && save.floors.length === 15
+    && save.floors.every((row) => Array.isArray(row) && row.length
+      && row.every((n) => n && n.id && Number.isFinite(n.floor) && Number.isFinite(n.x)
+        && Array.isArray(n.next) && ROOM_TYPES[n.type]));
+  if (floorsOk) {
+    state.map = { floors: save.floors,
+      nodes: new Map(save.floors.flat().map((n) => [n.id, n])) };
+    state.currentRoomId = save.currentRoomId;
+    state.visited = new Set(save.visited);
+  } else {
+    const oldFloors = Array.isArray(save.floors) ? save.floors : [];
+    const oldNode = oldFloors.flat().find((n) => n && n.id === save.currentRoomId);
+    const oldDepth = oldNode ? oldNode.floor : 0;
+    const depth = oldFloors.length > 1
+      ? Math.min(13, Math.round((oldDepth * 13) / (oldFloors.length - 1))) : 0;
+    state.map = generateMap(makeRng((save.seed || 1) ^ 0x5eed));
+    state.visited = new Set();
+    for (let f = 0; f <= depth; f++) state.visited.add(state.map.floors[f][0].id);
+    state.currentRoomId = state.map.floors[depth][0].id;
+    save.screen = "map"; save.reward = null; save.shop = null; save.roomData = null;
+  }
   state.stats = { battlesWon: 0, cardsDrafted: 0, goldEarned: 0, rooms: 0,
     elites: 0, turns: 0, burns: 0, ...(save.stats || {}) };
   state.battleKind = save.battleKind || "battle";
@@ -493,6 +512,7 @@ function startBattle(kind, floor) {
 function tutorialStep() {
   const b = state.battle;
   if (!state.tutorial || !b || b.over) return -1;
+  if (b.energy <= 0) return 3; // oil spent: guide End Turn, not "finish it"
   if (b.turn > 1 || b.cardsPlayed >= 3) return 2;
   return b.cardsPlayed === 0 ? 0 : 1;
 }
@@ -503,7 +523,9 @@ function renderTutorial() {
   if (step >= 0) {
     $("tutorial-text").innerHTML = t("tutStep" + (step + 1));
     $("btn-skip-tutorial").textContent = t("tutSkip");
+    $("btn-endturn").classList.toggle("tut-arrow", step === 3);
   }
+  if (step !== 3) $("btn-endturn")?.classList.remove("tut-arrow");
   document.body.classList.toggle("tutorial-battle", state.tutorial && step >= 0);
   return step;
 }
@@ -840,10 +862,21 @@ function attachCardDrag(el, card) {
         hoverEnemy?.classList.add("drag-hover");
       }
     };
+    const cancel = () => { // pointercancel (scroll/gesture/OS): snap back, never play
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", cancel);
+      if (!dragging) return;
+      suppressClickUntil = Date.now() + 350;
+      document.body.classList.remove("dragging-card");
+      for (const en of document.querySelectorAll(".drag-targetable,.drag-hover"))
+        en.classList.remove("drag-targetable", "drag-hover");
+      clearCrossPreview(); renderBattle();
+    };
     const up = (e) => {
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      window.removeEventListener("pointercancel", up);
+      window.removeEventListener("pointercancel", cancel);
       if (!dragging) return;
       suppressClickUntil = Date.now() + 350;
       document.body.classList.remove("dragging-card");
@@ -863,7 +896,7 @@ function attachCardDrag(el, card) {
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
-    window.addEventListener("pointercancel", up);
+    window.addEventListener("pointercancel", cancel);
   });
 }
 
@@ -1576,7 +1609,7 @@ document.addEventListener("keydown", (event) => {
   if (key === "h") { openHelp(); return; }
   if (key === "m") { if (state.screen === "map") return; openMapOverlay(); return; }
   if (state.screen === "title" && (event.key === "Enter" || event.key === " ")) {
-    event.preventDefault(); startFromTitle(); return;
+    event.preventDefault(); if (loadRunSave()) continueRun(); else startFromTitle(); return; // Enter/Space must not wipe a saved run
   }
   if (state.screen !== "battle") return;
   if (event.key === " " || key === "e") { event.preventDefault(); endTurn(); return; }

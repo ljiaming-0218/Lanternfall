@@ -364,7 +364,7 @@ export function playCard(player, battle, card, target, events) {
     const gained = battle.block + (d.mirrorBonus || 0);
     battle.block += gained;
     events.push({ kind: "block", who: "keeper", amount: gained, text: t("logMirror", { n: gained }) });
-    if (target && gained > 0) damageEnemy(player, battle, target, gained + bonus, events, t("logReflected"), bonus);
+    if (target && gained > 0) damageEnemy(player, battle, target, gained, events, t("logReflected"), 0); // exactly "that much": no light bonus on reflected block
   }
   if (d.dmg) {
     const targets = d.all ? alive() : (target ? [target] : []);
