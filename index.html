@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Lanternfall — Keeper of the Drowned Light</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="sea" aria-hidden="true">
+  <svg id="lighthouse-bg" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMax slice">
+    <defs>
+      <linearGradient id="beamGrad" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0%" stop-color="rgba(255,205,110,.34)"/>
+        <stop offset="100%" stop-color="rgba(255,205,110,0)"/>
+      </linearGradient>
+      <radialGradient id="lampHaloBg" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="rgba(255,200,100,.55)"/>
+        <stop offset="100%" stop-color="rgba(255,200,100,0)"/>
+      </radialGradient>
+    </defs>
+    <polygon class="beam" points="196,208 1240,96 1240,330" fill="url(#beamGrad)"/>
+    <circle cx="188" cy="212" r="120" fill="url(#lampHaloBg)"/>
+    <g fill="#020a14">
+      <path d="M128 900 L150 300 L226 300 L252 900 Z"/>
+      <path d="M138 300 L142 252 L234 252 L238 300 Z"/>
+      <path d="M158 252 L162 196 L214 196 L218 252 Z"/>
+      <path d="M150 196 L188 158 L226 196 Z"/>
+      <path d="M96 900 L128 760 L252 760 L300 900 Z"/>
+      <path d="M1150 900 L1210 800 L1330 830 L1400 900 Z"/>
+      <path d="M420 900 L470 838 L560 862 L600 900 Z"/>
+    </g>
+    <rect x="170" y="206" width="36" height="38" rx="4" fill="#ffcf7a" opacity=".92"/>
+    <path d="M170 219h36M170 232h36M188 206v38" stroke="#3a2404" stroke-width="3"/>
+    <g fill="#ffca7a" opacity=".5">
+      <rect x="182" y="380" width="11" height="17" rx="5"/>
+      <rect x="196" y="520" width="11" height="17" rx="5"/>
+      <rect x="176" y="650" width="11" height="17" rx="5"/>
+    </g>
+    <path d="M150 300 L226 300 M142 470 L238 470 M136 640 L246 640" stroke="rgba(94,234,212,.14)" stroke-width="3"/>
+  </svg>
+  <div class="ray ray-a"></div>
+  <div class="ray ray-b"></div>
+  <div class="ray ray-c"></div>
+  <div id="plankton"></div>
+  <div id="bubbles"></div>
+  <div class="seabed"></div>
+</div>
+
+<header id="hud">
+  <div class="brand">
+    <span class="brand-lamp" aria-hidden="true"></span>
+    <div>
+      <div id="game-title">LANTERNFALL</div>
+      <div id="game-subtitle">Keeper of the Drowned Light</div>
+    </div>
+  </div>
+  <div id="hud-stats">
+    <span class="hud-chip" id="hud-hp" title="Health">HP 72/72</span>
+    <span class="hud-chip gold" id="hud-gold" title="Gold shells">◉ 99</span>
+    <span class="hud-chip" id="hud-floor" title="Ascent">Ascent 1/9</span>
+    <span class="hud-chip" id="hud-seed" title="Run seed">Seed —</span>
+  </div>
+  <div id="hud-relics" title="Relics"></div>
+  <nav id="hud-buttons">
+    <button id="btn-lang" type="button" title="Switch language / 切换语言" aria-label="Switch language / 切换语言"><span data-lang-opt="zh">中</span><span class="lang-sep">/</span><span data-lang-opt="en">EN</span></button>
+    <button id="btn-deck" type="button">Deck <kbd>D</kbd></button>
+    <button id="btn-map" type="button">Map <kbd>M</kbd></button>
+    <button id="btn-sound" type="button">Sound</button>
+    <button id="btn-help" type="button">? Help <kbd>H</kbd></button>
+  </nav>
+</header>
+
+<main id="stage">
+  <section id="screen-title" class="screen">
+    <div class="title-card">
+      <div class="title-lamp" aria-hidden="true"><span></span></div>
+      <h1>LANTERNFALL</h1>
+      <p class="tagline" id="title-tagline">The lighthouse sank a hundred years ago. Its lamp still burns
+        on the ocean floor — and everything in the dark wants it out.</p>
+      <p class="howto" id="title-howto">You are the Keeper. Climb the drowned tower room by room:
+        fight the things that nest in its stairwells, draft new cards after every
+        battle, rest at air pockets, trade with the tide-merchant, and relight
+        the lamp by defeating <b>The Maw That Swallowed the Moon</b>.</p>
+      <div class="title-rules">
+        <span id="rule-oil">◆ 3 oil a turn</span><span id="rule-draw">◆ draw 5 cards</span>
+        <span id="rule-kindle">◆ kindle Lantern Light for +1/+2 attack</span><span id="rule-intents">◆ read enemy intents</span>
+      </div>
+      <button id="btn-start" class="big-btn" type="button">Begin the Descent</button>
+      <p class="keys-line" id="title-keys">Mouse: click a card, then click a target &nbsp;·&nbsp;
+        Keys: <kbd>1</kbd>–<kbd>9</kbd> play card, <kbd>←</kbd><kbd>→</kbd> aim,
+        <kbd>Space</kbd> end turn, <kbd>D</kbd> deck, <kbd>M</kbd> map</p>
+    </div>
+  </section>
+
+  <section id="screen-map" class="screen hidden">
+    <div class="panel map-panel">
+      <h2><span id="map-title-text">The Drowned Tower</span> <span class="panel-note" id="map-note">— pick a glowing room; the Maw waits at the top</span></h2>
+      <div id="map-board">
+        <svg id="map-lines" preserveAspectRatio="none"></svg>
+        <div id="map-nodes"></div>
+      </div>
+      <div id="map-legend"></div>
+    </div>
+  </section>
+
+  <section id="screen-battle" class="screen hidden">
+    <div id="battle-top">
+      <div id="battle-banner">Battle</div>
+      <div id="turn-banner">Your turn</div>
+    </div>
+    <div id="light-bar" data-tier="lit" title="Lantern Light: light cards kindle it, it decays by 2 each turn. LIT (4-7) attacks +1, BLAZING (8-10) attacks +2; DIM first Skill +3 Block.">
+      <span id="light-label">LANTERN LIGHT</span>
+      <div id="light-track">
+        <div id="light-fill"></div>
+        <span class="light-notch" style="left:40%"></span>
+        <span class="light-notch" style="left:80%"></span>
+      </div>
+      <span id="light-tier">LIT 5/10</span>
+      <span id="light-bonus">kindle light cards</span>
+    </div>
+    <div id="arena">
+      <div id="arena-vignette" aria-hidden="true"></div>
+      <div id="flash-overlay" aria-hidden="true"></div>
+      <div id="keeper-zone">
+        <div id="keeper-art"></div>
+        <div class="fighter-name" id="keeper-name">The Keeper</div>
+        <div class="hpbar"><div id="keeper-hpfill"></div><span id="keeper-hptext"></span></div>
+        <div id="keeper-status" class="status-row"></div>
+      </div>
+      <div id="enemy-zone"></div>
+    </div>
+    <div id="battle-log" aria-live="polite"></div>
+    <div id="hand-row">
+      <div id="pile-draw" class="pile" title="Draw pile">
+        <div class="pile-card"><span class="pile-diamond">◆</span></div><span id="draw-count">0</span><label id="draw-label">Draw</label>
+      </div>
+      <div id="energy-orb" title="Lamp oil — spent to play cards, refilled each turn">
+        <span id="energy-text">3/3</span><label id="oil-label">OIL</label>
+      </div>
+      <div id="hand"></div>
+      <div id="pile-discard" class="pile" title="Discard pile">
+        <div class="pile-card dim"><span class="pile-diamond">◆</span></div><span id="discard-count">0</span><label id="discard-label">Discard</label>
+      </div>
+      <button id="btn-endturn" type="button"><span id="endturn-label">End Turn</span><kbd>Space</kbd></button>
+    </div>
+  </section>
+
+  <section id="screen-reward" class="screen hidden">
+    <div class="panel reward-panel">
+      <h2 id="reward-title">Victory</h2>
+      <p id="reward-text"></p>
+      <h3 id="reward-choose">Choose a card for your deck</h3>
+      <div id="reward-cards"></div>
+      <button id="btn-skip-reward" class="ghost-btn" type="button">Skip — keep the deck lean</button>
+    </div>
+  </section>
+
+  <section id="screen-room" class="screen hidden">
+    <div class="panel room-panel">
+      <h2 id="room-title">Room</h2>
+      <div id="room-art"></div>
+      <p id="room-text"></p>
+      <div id="room-options"></div>
+    </div>
+  </section>
+
+  <section id="screen-end" class="screen hidden">
+    <div class="panel end-panel">
+      <h2 id="end-title">The lamp goes out…</h2>
+      <div id="end-art"></div>
+      <p id="end-text"></p>
+      <div id="end-stats"></div>
+      <button id="btn-again" class="big-btn" type="button">New Run</button>
+    </div>
+  </section>
+</main>
+
+<div id="overlay" class="hidden">
+  <div id="overlay-panel">
+    <div id="overlay-head">
+      <h2 id="overlay-title">Deck</h2>
+      <button id="btn-close-overlay" type="button">Close <kbd>Esc</kbd></button>
+    </div>
+    <div id="overlay-body"></div>
+  </div>
+</div>
+
+<div id="rotate-hint" class="hidden" role="note">
+  <span id="rotate-hint-text">Turn your phone sideways for the full tower view — or keep playing here.</span>
+  <button id="btn-rotate-dismiss" type="button">Play anyway</button>
+</div>
+
+<div id="floaters" aria-hidden="true"></div>
+<div id="toast" class="hidden"></div>
+
+<script type="module" src="main.js"></script>
+</body>
+</html>

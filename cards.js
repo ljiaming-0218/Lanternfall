@@ -1,0 +1,197 @@
+// Card catalogue for Lanternfall: every card the Keeper can draft, plus deck helpers.
+// A card definition is data; battle.js interprets the effect fields when a card is played.
+// Upgraded copies carry `up: true` and use the `plus` overrides.
+// English name/text stay canonical for logic; displayName/displayText and
+// cardDisplayName resolve through i18n.js (Chinese names live there).
+
+import { cardNameZh, cardTextZh, getLang, relicNameZh, relicTextZh } from "./i18n.js";
+
+export const CARD_LIBRARY = {
+  // ---- starter deck ----
+  lampStrike: { name: "Lamp Strike", cost: 1, type: "attack", rarity: "starter", icon: "flame", light: 2,
+    text: "Deal <b>6</b> damage.", dmg: 6, plus: { dmg: 9, text: "Deal <b>9</b> damage." } },
+  tideGuard: { name: "Tide Guard", cost: 1, type: "skill", rarity: "starter", icon: "wave",
+    text: "Gain <b>5</b> Block.", block: 5, plus: { block: 8, text: "Gain <b>8</b> Block." } },
+  flare: { name: "Signal Flare", cost: 1, type: "attack", rarity: "starter", icon: "flare", light: 2,
+    text: "Deal <b>4</b>. Apply <b>1</b> Glow-mark (+50% taken).",
+    dmg: 4, vulnerable: 1, plus: { dmg: 6, vulnerable: 2,
+      text: "Deal <b>6</b> damage. Apply <b>2</b> Glow-mark." } },
+
+  // ---- common drafts ----
+  harpoon: { name: "Rusty Harpoon", cost: 1, type: "attack", rarity: "common", icon: "harpoon",
+    text: "Deal <b>8</b> damage.", dmg: 8, plus: { dmg: 11, text: "Deal <b>11</b> damage." } },
+  doubleTap: { name: "Twin Wick", cost: 1, type: "attack", rarity: "common", icon: "wick", light: 1,
+    text: "Deal <b>4</b> damage twice.", dmg: 4, hits: 2,
+    plus: { dmg: 5, text: "Deal <b>5</b> damage twice." } },
+  brineSplash: { name: "Brine Splash", cost: 1, type: "attack", rarity: "common", icon: "salt",
+    text: "Deal <b>3</b> damage. Apply <b>3</b> Brine (poison).", dmg: 3, brine: 3,
+    plus: { brine: 5, text: "Deal <b>3</b> damage. Apply <b>5</b> Brine." } },
+  barnacleShell: { name: "Barnacle Shell", cost: 1, type: "skill", rarity: "common", icon: "shell",
+    text: "Gain <b>8</b> Block.", block: 8, plus: { block: 11, text: "Gain <b>11</b> Block." } },
+  oilSlick: { name: "Oil Slick", cost: 1, type: "skill", rarity: "common", icon: "barrel",
+    text: "Apply <b>2</b> Dim (−25% dealt). Gain <b>4</b> Block.",
+    weak: 2, block: 4, target: "enemy",
+    plus: { weak: 3, block: 6, text: "Apply <b>3</b> Dim. Gain <b>6</b> Block." } },
+  deepBreath: { name: "Deep Breath", cost: 0, type: "skill", rarity: "common", icon: "bubble",
+    text: "Draw <b>2</b> cards. Exhaust.", draw: 2, exhaust: true,
+    plus: { draw: 3, text: "Draw <b>3</b> cards. Exhaust." } },
+  emberToss: { name: "Ember Toss", cost: 0, type: "attack", rarity: "common", icon: "ember", light: 2,
+    text: "Deal <b>4</b> damage.", dmg: 4, plus: { dmg: 6, text: "Deal <b>6</b> damage." } },
+  anchorDrop: { name: "Anchor Drop", cost: 2, type: "attack", rarity: "common", icon: "anchor",
+    text: "Deal <b>14</b> damage.", dmg: 14, plus: { dmg: 18, text: "Deal <b>18</b> damage." } },
+  kelpWrap: { name: "Kelp Wrap", cost: 1, type: "skill", rarity: "common", icon: "kelp",
+    text: "Gain <b>6</b> Block. Heal <b>2</b>.", block: 6, heal: 2,
+    plus: { block: 8, heal: 4, text: "Gain <b>8</b> Block. Heal <b>4</b>." } },
+
+  // ---- uncommon drafts: the combo pieces ----
+  prismLens: { name: "Prism Lens", cost: 1, type: "power", rarity: "uncommon", icon: "prism", light: 2,
+    text: "<b>Power:</b> attacks deal <b>+1</b> damage.", radiance: 1,
+    plus: { radiance: 2, text: "<b>Power:</b> your attacks deal <b>+2</b> damage." } },
+  saltWard: { name: "Salt Ward", cost: 1, type: "power", rarity: "uncommon", icon: "eye",
+    text: "<b>Power:</b> gain <b>3</b> Block at the start of each turn.", ward: 3,
+    plus: { ward: 5, text: "<b>Power:</b> gain <b>5</b> Block each turn." } },
+  riptide: { name: "Riptide", cost: 1, type: "attack", rarity: "uncommon", icon: "spiral",
+    text: "Deal <b>5</b> damage to <b>ALL</b> enemies.", dmg: 5, all: true,
+    plus: { dmg: 8, text: "Deal <b>8</b> damage to <b>ALL</b> enemies." } },
+  pressureWave: { name: "Pressure Wave", cost: 2, type: "attack", rarity: "uncommon", icon: "burst",
+    text: "Deal <b>9</b> damage to <b>ALL</b> enemies. Apply <b>1</b> Dim to all.",
+    dmg: 9, all: true, weakAll: 1,
+    plus: { dmg: 12, text: "Deal <b>12</b> to <b>ALL</b>. Apply <b>1</b> Dim to all." } },
+  brineNeedle: { name: "Brine Needle", cost: 1, type: "attack", rarity: "uncommon", icon: "needle",
+    text: "Deal <b>5</b>. If Brined, deal <b>5</b> more.",
+    dmg: 5, brineBonus: 5,
+    plus: { dmg: 7, brineBonus: 7, text: "Deal <b>7</b>. If Brined, deal <b>7</b> more." } },
+  mirrorShield: { name: "Mirror Shield", cost: 1, type: "skill", rarity: "uncommon", icon: "mirror", light: 1,
+    text: "Double your Block, then deal that much damage.",
+    mirror: true, plus: { mirrorBonus: 4,
+      text: "Gain <b>4</b> + Block equal to your Block, then deal that much damage." } },
+  secondWind: { name: "Second Wind", cost: 1, type: "skill", rarity: "uncommon", icon: "wind",
+    text: "Gain <b>1</b> Oil. Draw <b>1</b> card.", energy: 1, draw: 1,
+    plus: { draw: 2, text: "Gain <b>1</b> Oil. Draw <b>2</b> cards." } },
+  lampOil: { name: "Lamp Oil", cost: 0, type: "skill", rarity: "uncommon", icon: "flask", light: 2,
+    text: "Gain <b>1</b> Oil. Exhaust.", energy: 1, exhaust: true,
+    plus: { energy: 2, text: "Gain <b>2</b> Oil. Exhaust." } },
+  gaffHook: { name: "Gaff Hook", cost: 1, type: "attack", rarity: "uncommon", icon: "hook",
+    text: "Deal <b>7</b> damage. Draw <b>1</b> card.", dmg: 7, draw: 1,
+    plus: { dmg: 10, text: "Deal <b>10</b> damage. Draw <b>1</b> card." } },
+  fogBank: { name: "Fog Bank", cost: 2, type: "skill", rarity: "uncommon", icon: "fog",
+    text: "Gain <b>13</b> Block. Draw <b>1</b> card.", block: 13, draw: 1,
+    plus: { block: 17, text: "Gain <b>17</b> Block. Draw <b>1</b> card." } },
+  venomTide: { name: "Venom Tide", cost: 2, type: "skill", rarity: "uncommon", icon: "skull",
+    text: "Apply <b>6</b> Brine to <b>ALL</b> enemies.", brineAll: 6,
+    plus: { brineAll: 9, text: "Apply <b>9</b> Brine to <b>ALL</b> enemies." } },
+
+  // ---- rare drafts: run-defining ----
+  supernova: { name: "Supernova", cost: 3, type: "attack", rarity: "rare", icon: "nova", light: 3,
+    text: "Deal <b>22</b> damage to <b>ALL</b> enemies. Exhaust.",
+    dmg: 22, all: true, exhaust: true,
+    plus: { dmg: 30, text: "Deal <b>30</b> damage to <b>ALL</b> enemies. Exhaust." } },
+  leviathanBite: { name: "Leviathan Bite", cost: 2, type: "attack", rarity: "rare", icon: "jaw",
+    text: "Deal <b>16</b>. Heal half the damage dealt.",
+    dmg: 16, lifesteal: true,
+    plus: { dmg: 21, text: "Deal <b>21</b> damage. Heal half the unblocked damage." } },
+  eternalFlame: { name: "Eternal Flame", cost: 2, type: "power", rarity: "rare", icon: "infinity", light: 3,
+    text: "<b>Power:</b> gain <b>1</b> extra Oil every turn.", maxEnergy: 1,
+    plus: { cost: 1, text: "<b>Power:</b> gain <b>1</b> extra Oil every turn." } },
+  stormLantern: { name: "Storm Lantern", cost: 1, type: "power", rarity: "rare", icon: "storm", light: 2,
+    text: "<b>Power:</b> at turn start, deal <b>4</b> damage to a random enemy.",
+    storm: 4, plus: { storm: 7, text: "<b>Power:</b> at turn start, zap a random enemy for <b>7</b>." } },
+  tidecaller: { name: "Tidecaller", cost: 1, type: "skill", rarity: "rare", icon: "tentacle",
+    text: "Draw <b>3</b> cards. Gain <b>5</b> Block.", draw: 3, block: 5,
+    plus: { draw: 4, block: 7, text: "Draw <b>4</b> cards. Gain <b>7</b> Block." } },
+  executioner: { name: "Drowning Bell", cost: 2, type: "attack", rarity: "rare", icon: "bell",
+    text: "Deal <b>12</b> damage. <b>Double</b> against enemies below half health.",
+    dmg: 12, execute: true,
+    plus: { dmg: 16, text: "Deal <b>16</b>. <b>Double</b> below half health." } },
+};
+
+/** Relics: passive treasures from elites, treasure rooms and the merchant. */
+export const RELIC_LIBRARY = {
+  brassKey: { name: "Brass Key", icon: "key", text: "Gain 1 extra Oil every turn." },
+  pearlHeart: { name: "Pearl Heart", icon: "heart", text: "Heal 4 HP after every battle." },
+  sharkTooth: { name: "Shark Tooth", icon: "tooth", text: "Your attacks deal +1 damage." },
+  tideClock: { name: "Tide Clock", icon: "clock", text: "Draw 1 extra card each turn." },
+  coralArmor: { name: "Coral Armor", icon: "coral", text: "Start each battle with 8 Block." },
+  luckyShell: { name: "Lucky Shell", icon: "shell", text: "Enemies drop 50% more gold." },
+  ironLung: { name: "Iron Lung", icon: "lung", text: "+14 Max HP (and heal 14)." },
+  stormGlass: { name: "Storm Glass", icon: "orb", text: "Start each battle with 1 Radiance." },
+};
+
+/** The ten cards every run begins with. */
+export function starterDeck() {
+  return ["lampStrike", "lampStrike", "lampStrike", "lampStrike",
+    "tideGuard", "tideGuard", "tideGuard", "tideGuard", "flare", "flare"]
+    .map((id) => makeCard(id));
+}
+
+let cardSerial = 1;
+/** A physical card instance in a deck / hand / pile. */
+export function makeCard(id, upgraded = false) {
+  return { uid: cardSerial++, id, up: upgraded };
+}
+
+/** The effective definition of a card instance (upgrades applied). */
+export function cardDef(card) {
+  const base = CARD_LIBRARY[card.id];
+  const def = (!card.up || !base.plus) ? base : { ...base, ...base.plus };
+  const zh = getLang() === "zh";
+  return { ...def,
+    displayName: zh ? (cardNameZh(card.id) || def.name) : def.name,
+    displayText: zh ? (cardTextZh(card.id, card.up) || def.text) : def.text };
+}
+
+export function cardDisplayName(card) {
+  const base = CARD_LIBRARY[card.id];
+  const name = getLang() === "zh" ? (cardNameZh(card.id) || base.name) : base.name;
+  return name + (card.up ? "+" : "");
+}
+
+export function relicDisplayName(id) {
+  return getLang() === "zh" ? (relicNameZh(id) || RELIC_LIBRARY[id].name) : RELIC_LIBRARY[id].name;
+}
+
+export function relicDisplayText(id) {
+  return getLang() === "zh" ? (relicTextZh(id) || RELIC_LIBRARY[id].text) : RELIC_LIBRARY[id].text;
+}
+
+/** Does this card need a single enemy target when played? */
+export function needsTarget(card) {
+  const d = cardDef(card);
+  if (d.all || d.brineAll) return false;
+  return Boolean(d.dmg || d.brine || d.vulnerable || d.target === "enemy");
+}
+
+/** Weighted draft pool: commons are frequent, rares are a celebration. */
+export function draftChoices(rng, count, eliteBonus = false) {
+  const pool = [];
+  for (const [id, def] of Object.entries(CARD_LIBRARY)) {
+    if (def.rarity === "starter") continue;
+    const weight = def.rarity === "common" ? 10 : def.rarity === "uncommon" ? 6 : (eliteBonus ? 4 : 2);
+    for (let i = 0; i < weight; i++) pool.push(id);
+  }
+  const picks = new Set();
+  let guard = 0;
+  while (picks.size < count && guard++ < 200) {
+    picks.add(pool[Math.floor(rng() * pool.length)]);
+  }
+  return [...picks].map((id) => makeCard(id, eliteBonus && rng() < 0.35));
+}
+
+export function shuffleInPlace(list, rng) {
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  return list;
+}
+
+/** Small seeded RNG so a run seed fully determines map, drafts and enemy rolls. */
+export function makeRng(seed) {
+  let s = seed >>> 0 || 1;
+  return function rng() {
+    s ^= s << 13; s >>>= 0;
+    s ^= s >> 17;
+    s ^= s << 5; s >>>= 0;
+    return s / 4294967296;
+  };
+}

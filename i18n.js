@@ -1,0 +1,508 @@
+// Lanternfall i18n — Chinese / English.
+// Language resolution order: ?lang=zh|en URL parameter (also saved),
+// then the saved localStorage choice, then navigator.language
+// (zh* -> Chinese, anything else -> English).
+// Game data files keep their English source strings; this module holds
+// every translation and the helpers that pick the right one at render time,
+// so switching language never touches game logic or numbers.
+
+const STORAGE_KEY = "lanternfall-lang";
+
+function detectLang() {
+  try {
+    const param = new URLSearchParams(window.location.search).get("lang");
+    if (param === "zh" || param === "en") {
+      try { localStorage.setItem(STORAGE_KEY, param); } catch { /* private mode */ }
+      return param;
+    }
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved === "zh" || saved === "en") return saved;
+  } catch { /* localStorage unavailable */ }
+  const nav = (typeof navigator !== "undefined" && navigator.language) || "en";
+  return nav.toLowerCase().startsWith("zh") ? "zh" : "en";
+}
+
+let currentLang = detectLang();
+
+export function getLang() { return currentLang; }
+export function isZh() { return currentLang === "zh"; }
+
+export function setLang(lang) {
+  if (lang !== "zh" && lang !== "en") return currentLang;
+  currentLang = lang;
+  try { localStorage.setItem(STORAGE_KEY, lang); } catch { /* ignore */ }
+  if (typeof document !== "undefined") {
+    document.documentElement.lang = lang === "zh" ? "zh-CN" : "en";
+    document.title = t("docTitle");
+  }
+  return currentLang;
+}
+
+/** Translate a UI string key, substituting {name} placeholders from vars. */
+export function t(key, vars = {}) {
+  const dict = STRINGS[currentLang] || STRINGS.en;
+  let text = dict[key] ?? STRINGS.en[key] ?? key;
+  for (const [name, value] of Object.entries(vars)) {
+    text = text.replaceAll(`{${name}}`, String(value));
+  }
+  return text;
+}
+
+/* ------------------------------------------------------------ UI strings */
+const STRINGS = {
+  en: {
+    docTitle: "Lanternfall — Keeper of the Drowned Light",
+    subtitle: "Keeper of the Drowned Light",
+    hudHealth: "Health", hudGold: "Gold shells", hudAscent: "Ascent",
+    hudSeedTitle: "Run seed", hudRelics: "Relics",
+    ascent: "Ascent {floor}/9", floodedDoor: "The Flooded Door", seed: "Seed {seed}",
+    deck: "Deck", map: "Map", sound: "Sound", muted: "Muted", help: "? Help", close: "Close",
+    langTitle: "Switch language / 切换语言",
+    tagline: "The lighthouse sank a hundred years ago. Its lamp still burns on the ocean floor — and everything in the dark wants it out.",
+    howto: "You are the Keeper. Climb the drowned tower room by room: fight the things that nest in its stairwells, draft new cards after every battle, rest at air pockets, trade with the tide-merchant, and relight the lamp by defeating <b>The Maw That Swallowed the Moon</b>.",
+    ruleOil: "◆ 3 oil a turn", ruleDraw: "◆ draw 5 cards",
+    ruleKindle: "◆ kindle Lantern Light for +1/+2 attack", ruleIntents: "◆ read enemy intents",
+    begin: "Begin the Descent",
+    keysLine: "Mouse / touch: tap a card, then tap a target &nbsp;·&nbsp; Keys: <kbd>1</kbd>–<kbd>9</kbd> play card, <kbd>←</kbd><kbd>→</kbd> aim, <kbd>Space</kbd> end turn, <kbd>D</kbd> deck, <kbd>M</kbd> map",
+    mapTitle: "The Drowned Tower",
+    mapNote: "— pick a glowing room; the Maw waits at the top",
+    battle: "Battle", eliteBattle: "Elite Battle", bossBanner: "BOSS — The Lamp Room",
+    victory: "Victory", defeat: "Defeat", turnMove: "Turn {turn} · your move",
+    lightLabel: "LANTERN LIGHT",
+    lightTitle: "Lantern Light: light cards kindle it, it decays by 2 each turn. LIT (4-7) attacks +1, BLAZING (8-10) attacks +2; in DIM your first Skill gains +3 Block.",
+    lightAttacks: "attacks +{n}", lightKindle: "kindle light cards",
+    tierDIM: "DIM", tierLIT: "LIT", tierBLAZING: "BLAZING",
+    keeper: "The Keeper", draw: "Draw", discard: "Discard", oil: "OIL",
+    drawPile: "Draw pile", discardPile: "Discard pile",
+    oilTitle: "Lamp oil — spent to play cards, refilled each turn",
+    endTurn: "End Turn", oilCost: "Oil cost",
+    lightTag: "◆ LIGHT +{n}", exhaustTag: "EXHAUST",
+    typeAttack: "attack", typeSkill: "skill", typePower: "power",
+    rarityStarter: "starter", rarityCommon: "common", rarityUncommon: "uncommon", rarityRare: "rare",
+    bossHint: "The Maw uncoils around the lamp. When it inhales, block everything.",
+    battleHint: "Tap a card, then its target. Light cards raise Lantern Light; attacks gain +1 at LIT, +2 at BLAZING; in DIM your first Skill gains +3 Block.",
+    sceneBossLog: "The Maw inhales the sea — SWALLOW THE LIGHT lands next turn. Block, or end it now.",
+    notOil: "Not enough oil for {name} (needs {cost}).",
+    readyLog: "<b>{name}</b> ready — tap an enemy to strike",
+    readyDmg: " (about <b>{dmg}</b> damage).",
+    statusBlock: "◆ {n} Block", statusRadiance: "▲ {n} Radiance",
+    statusWard: "● Ward {n}", statusStorm: "◆ Storm {n}",
+    statusDim: "▼ Dim {n}", statusGlowmarked: "◆ Glow-marked {n}",
+    statusStr: "▲ +{n} STR", statusBrine: "● Brine {n}",
+    statusGlowmark: "◆ Glow-mark {n}", statusBlockOnly: "◆ {n}",
+    intentNext: "Next move: {label}", intentDebuff: "debuff", intentCharging: "CHARGING",
+    intentStr: "+{n} STR",
+    floaterLight: "◆ +{n} LIGHT",
+    chooseRoom: "Choose a glowing room to begin the climb.",
+    eliteDefeated: "Elite Defeated",
+    rewardGold: "You pocket <b style=\"color:var(--gold)\">◉ {gold} gold shells</b>.",
+    rewardRelic: "<br>Relic claimed: <b>{icon} {name}</b> — {text}",
+    rewardDeck: "<br>Your deck holds <b>{n} cards</b>. Draft one more, or skip to stay lean.",
+    chooseCard: "Choose a card for your deck",
+    skipReward: "Skip — keep the deck lean",
+    cardAdded: "{name} added to your deck ({n} cards).",
+    climbOn: "Climb on", returnMap: "Return to the tower map.",
+    restTitle: "Air Pocket",
+    restText: "A trapped bubble of sweet air. Your lamp steadies. <b>HP {hp}/{maxHp}</b> · deck of {n}.",
+    restHeal: "Rest — heal {n} HP", restHealSub: "Breathe deep. The dark waits politely.",
+    healedToast: "Healed to {hp}/{maxHp} HP.",
+    tinker: "Tinker — upgrade a card",
+    tinkerSub: "Polish a lens, sharpen a hook. Upgraded cards gain a +.",
+    chooseUpgrade: "Choose a card to upgrade", upgradedToast: "{name} upgraded!",
+    skipRest: "Skip the rest",
+    shopTitle: "The Tide-Merchant",
+    shopText: "“Shells for wonders, Keeper. No refunds below the waterline.” <b style=\"color:var(--gold)\">◉ {gold}</b> in your purse.",
+    sold: "SOLD", notGold: "Not enough gold shells.",
+    boughtToast: "{name} bought! Deck: {n} cards.",
+    relicOffer: "Relic: {name} — ◉ {price}",
+    removal: "Card removal — ◉ 75",
+    removalSub: "The merchant eats one card from your deck. A lean deck draws its best cards.",
+    chooseRemove: "Choose a card to remove forever",
+    removedToast: "{name} removed. Deck: {n} cards.",
+    tea: "Hot kelp tea — heal 14 HP, ◉ 40",
+    teaSub: "Tastes like the sea. Works like a charm.",
+    leaveMerchant: "Leave the merchant",
+    treasureTitle: "Drowned Strongbox",
+    treasureText: "Barnacles, a rusted lock, and inside — something that still remembers the sun.",
+    takeRelic: "Take the relic: {name}", claimedToast: "{name} claimed!",
+    takeGold: "Take 90 gold shells instead", takeGoldSub: "Heavy, spendable, unmagical.",
+    mysteryTitle: "A Strange Glow",
+    mysteryText: "A shrine of fused glass hums under the water. Offerings of teeth ring its base.",
+    pray: "Pray at the shrine", praySub: "Heal 12 HP. The glass hums a lullaby.",
+    shrineToast: "The shrine soothes you: {hp}/{maxHp} HP.",
+    smash: "Smash the shrine open",
+    smashSub: "60% a rare card falls out. 40% it bites back for 9 HP.",
+    smashWin: "A card was sealed inside: {name}!",
+    smashLose: "Glass teeth! You lose 9 HP.",
+    walkAway: "Walk away", walkSub: "Some glows are bait. You know about bait.",
+    srcPearlHeart: "Pearl Heart", srcRest: "Rest", srcTea: "Kelp tea", srcShrine: "The shrine",
+    endWinTitle: "The Lamp Is Lit", endLoseTitle: "The Lamp Goes Out…",
+    endWinText: "The Maw sinks, and for the first time in a hundred years light spills across the waves. Ships will find their way home tonight, Keeper.",
+    endLoseText: "The dark closes over the tower stairs. But every Keeper leaves the lamp a little brighter than they found it. Descend again.",
+    statBattles: "Battles won: {n}", statElites: "Elites felled: {n}",
+    statDeck: "Deck: {n} cards", statDrafted: "Drafted: {n}",
+    statGold: "◉ Gold earned: {n}", statRelics: "Relics: {n}",
+    newRun: "New Run",
+    deckTitle: "Your Deck — {n} cards",
+    deckSummary: "{a} attacks · {s} skills · {p} powers",
+    clickChoose: " · tap a card to choose it",
+    helpTitle: "How to Keep the Light",
+    helpHtml: `<div class="help-text">
+    <p>You are the <b>Keeper</b> climbing a drowned lighthouse. Reach Ascent 9/9
+    and defeat <b>The Maw That Swallowed the Moon</b> to relight the lamp.</p>
+    <ul>
+      <li><b>Oil:</b> 3 per turn (the glowing orb). Cards cost 0-3 oil. Unspent oil is lost.</li>
+      <li><b>Lantern Light (0-10):</b> light cards (Lamp Strike, Ember Toss, Signal Flare,
+        Lamp Oil) kindle the lantern. At <b>LIT (4-7)</b> your attacks deal +1, at
+        <b>BLAZING (8-10)</b> +2 — including the light card itself. Light decays by 2 at the
+        end of your turn; in <b>DIM (0-3)</b> your first Skill each turn gains +3 Block,
+        and the dark closes in around the arena.</li>
+      <li><b>Hand:</b> draw 5 cards a turn; leftovers are discarded. Empty draw pile? The discard shuffles back in.</li>
+      <li><b>Intents:</b> the badge over each enemy is its next move — crossed swords attack
+        damage, shield block, arrow buff, spiral debuff, warning triangle a charged
+        mega-hit next turn. Block what you cannot kill.</li>
+      <li><b>Statuses:</b> Block absorbs damage and expires each turn. Glow-mark = +50% damage taken.
+        Dim = -25% damage dealt. Brine = poison that ticks down. Radiance = +damage on your attacks.</li>
+      <li><b>Deckbuilding:</b> after each battle draft 1 of 3 cards (or skip). Elites and treasure
+        grant relics. Rest to heal or upgrade. The merchant sells cards, relics and card removal.</li>
+      <li><b>Combos to hunt:</b> kindle to BLAZING then Twin Wick / Riptide, Brine + Brine Needle,
+        Block + Mirror Shield, Prism Lens + Twin Wick, Lamp Oil + Supernova.</li>
+      <li><b>Keys:</b> 1-9 play a card, arrow keys aim, Enter confirm, Space end turn, D deck, M map, H help, Esc close.</li>
+    </ul></div>`,
+    rotateHint: "Turn your phone sideways for the full tower view — or keep playing here.",
+    rotateDismiss: "Play anyway",
+    // battle log lines
+    logWard: "Salt Ward +{n} Block",
+    logStormZap: "Storm Lantern zaps",
+    logShuffle: "Discard pile shuffled into the deck.",
+    logHitEnemy: "{source} hits {name} for {dealt}{blocked}.",
+    logBlocked: " ({n} blocked)",
+    logDeathSink: "{name} sinks into the dark!",
+    logHitKeeper: "{source} hits you for {dealt}{blocked}.",
+    logHeal: "{source} heals {n} HP.",
+    logPlay: "You play <b>{name}</b>.",
+    logLightRise: "Lantern Light rises to <b>{light}</b> ({tier}{attacks}).",
+    logLightAttacks: ", attacks +{n}",
+    logDimShelter: "DIM shelter: first Skill +3 Block.",
+    logMirror: "Mirror Shield: +{n} Block.",
+    logReflected: "Reflected light",
+    logLifesteal: "Leviathan Bite",
+    logBrineGain: "{name} gains {n} Brine.",
+    logGlowmarked: "{name} is Glow-marked.",
+    logDimmed: "{name} is Dimmed.",
+    logBrineAll: "Brine coats every enemy (+{n}).",
+    logBlockGain: "+{n} Block.",
+    logOilGain: "+{n} Oil.",
+    logRadiance: "Radiance +{n}: attacks hit harder.",
+    logWardGain: "Salt Ward: +{n} Block each turn.",
+    logStormGain: "Storm Lantern crackles ({n}/turn).",
+    logEternal: "Eternal Flame: +1 Oil every turn.",
+    logVictory: "Victory! The lamp burns brighter.",
+    logDefeat: "The light gutters… and goes out.",
+    logLightGutter: "The light gutters to <b>{light}</b> ({tier}).",
+    logBrineTick: "Brine eats {name} for {n}.",
+    logDissolve: "{name} dissolves!",
+    logVenom: "Venom clings to your coat!",
+    logEnemyBlock: "{name} gains {n} Block.",
+    logEnemyBuff: "{name}: {label} (+{n} Strength).",
+    logEnemyDebuff: "{name}: {label}. You are {status}.",
+    wordDimmed: "Dimmed", wordGlowmarked: "Glow-marked",
+    logEnemyHeal: "{name} heals {n}.",
+    logEnemyCharge: "{name} {label} Brace yourself!",
+  },
+  zh: {
+    docTitle: "沉灯塔 Lanternfall — 溺光守塔人",
+    subtitle: "溺光守塔人",
+    hudHealth: "生命", hudGold: "金贝壳", hudAscent: "攀登层数",
+    hudSeedTitle: "本局种子", hudRelics: "遗物",
+    ascent: "攀登 {floor}/9", floodedDoor: "水淹之门", seed: "种子 {seed}",
+    deck: "牌组", map: "地图", sound: "声音", muted: "已静音", help: "? 帮助", close: "关闭",
+    langTitle: "切换语言 / Switch language",
+    tagline: "灯塔在一百年前沉入海底。它的灯仍在洋底燃烧——而黑暗中的一切，都想把它熄灭。",
+    howto: "你是守塔人。逐间攀登这座溺亡之塔：击退盘踞在楼梯间的怪物，每场战斗后构筑新卡，在气穴中休整，与潮汐商人交易，最终击败<b>噬月巨口</b>，重新点亮塔灯。",
+    ruleOil: "◆ 每回合 3 点灯油", ruleDraw: "◆ 抽 5 张牌",
+    ruleKindle: "◆ 点燃灯火，攻击 +1/+2", ruleIntents: "◆ 看清敌人意图",
+    begin: "开始下潜攀登",
+    keysLine: "鼠标 / 触控：点一张牌，再点目标 &nbsp;·&nbsp; 按键：<kbd>1</kbd>–<kbd>9</kbd> 出牌，<kbd>←</kbd><kbd>→</kbd> 瞄准，<kbd>空格</kbd> 结束回合，<kbd>D</kbd> 牌组，<kbd>M</kbd> 地图",
+    mapTitle: "溺亡之塔",
+    mapNote: "— 选择一间发光的房间；噬月巨口在塔顶等候",
+    battle: "战斗", eliteBattle: "精英战斗", bossBanner: "首领 — 灯室",
+    victory: "胜利", defeat: "败北", turnMove: "第 {turn} 回合 · 你的行动",
+    lightLabel: "灯火",
+    lightTitle: "灯火：光系卡牌可点燃它，每回合衰减 2 点。燃明（4-7）攻击 +1，炽辉（8-10）攻击 +2；微光时每回合第一张技能牌额外获得 3 点格挡。",
+    lightAttacks: "攻击 +{n}", lightKindle: "打出光系牌点燃灯火",
+    tierDIM: "微光", tierLIT: "燃明", tierBLAZING: "炽辉",
+    keeper: "守塔人", draw: "抽牌", discard: "弃牌", oil: "灯油",
+    drawPile: "抽牌堆", discardPile: "弃牌堆",
+    oilTitle: "灯油——打出卡牌时消耗，每回合补满",
+    endTurn: "结束回合", oilCost: "灯油消耗",
+    lightTag: "◆ 灯火 +{n}", exhaustTag: "消耗",
+    typeAttack: "攻击", typeSkill: "技能", typePower: "能力",
+    rarityStarter: "初始", rarityCommon: "普通", rarityUncommon: "精良", rarityRare: "稀有",
+    bossHint: "噬月巨口盘绕着塔灯。当它吸气时，把一切都格挡下来。",
+    battleHint: "点一张牌，再点它的目标。光系牌提升灯火；燃明时攻击 +1，炽辉时 +2；微光时第一张技能牌额外 +3 格挡。",
+    sceneBossLog: "噬月巨口正在吞吸海水——「吞噬光明」下回合落下。格挡，或者现在就终结它。",
+    notOil: "灯油不足，无法打出{name}（需要 {cost} 点）。",
+    readyLog: "<b>{name}</b> 已就绪——点一个敌人发动攻击",
+    readyDmg: "（约造成 <b>{dmg}</b> 点伤害）。",
+    statusBlock: "◆ {n} 格挡", statusRadiance: "▲ {n} 辉光",
+    statusWard: "● 结界 {n}", statusStorm: "◆ 风暴 {n}",
+    statusDim: "▼ 黯淡 {n}", statusGlowmarked: "◆ 光印 {n}",
+    statusStr: "▲ +{n} 力量", statusBrine: "● 盐蚀 {n}",
+    statusGlowmark: "◆ 光印 {n}", statusBlockOnly: "◆ {n}",
+    intentNext: "下一步：{label}", intentDebuff: "减益", intentCharging: "蓄力中",
+    intentStr: "+{n} 力量",
+    floaterLight: "◆ 灯火 +{n}",
+    chooseRoom: "选择一间发光的房间，开始攀登。",
+    eliteDefeated: "精英已击败",
+    rewardGold: "你收起 <b style=\"color:var(--gold)\">◉ {gold} 枚金贝壳</b>。",
+    rewardRelic: "<br>获得遗物：<b>{icon} {name}</b> — {text}",
+    rewardDeck: "<br>你的牌组现有 <b>{n} 张牌</b>。再构筑一张，或跳过以保持精简。",
+    chooseCard: "选择一张牌加入牌组",
+    skipReward: "跳过 — 保持牌组精简",
+    cardAdded: "{name} 已加入牌组（共 {n} 张）。",
+    climbOn: "继续攀登", returnMap: "返回塔楼地图。",
+    restTitle: "气穴",
+    restText: "一团被困住的清甜空气。你的灯稳定下来。<b>生命 {hp}/{maxHp}</b> · 牌组 {n} 张。",
+    restHeal: "休息 — 恢复 {n} 点生命", restHealSub: "深呼吸。黑暗礼貌地等待着。",
+    healedToast: "生命恢复至 {hp}/{maxHp}。",
+    tinker: "修整 — 升级一张牌",
+    tinkerSub: "擦亮透镜，磨利钩子。升级后的牌会带上 +。",
+    chooseUpgrade: "选择一张牌升级", upgradedToast: "{name} 已升级！",
+    skipRest: "跳过休息",
+    shopTitle: "潮汐商人",
+    shopText: "“贝壳换奇珍，守塔人。水线之下，概不退款。”你的钱袋里有 <b style=\"color:var(--gold)\">◉ {gold}</b>。",
+    sold: "已售出", notGold: "金贝壳不足。",
+    boughtToast: "已买下{name}！牌组共 {n} 张。",
+    relicOffer: "遗物：{name} — ◉ {price}",
+    removal: "移除卡牌 — ◉ 75",
+    removalSub: "商人会吃掉你牌组里的一张牌。精简的牌组更容易抽到好牌。",
+    chooseRemove: "选择一张牌永久移除",
+    removedToast: "{name} 已移除。牌组共 {n} 张。",
+    tea: "热海带茶 — 恢复 14 点生命，◉ 40",
+    teaSub: "尝起来像海。效果像魔法。",
+    leaveMerchant: "离开商人",
+    treasureTitle: "溺亡的保险箱",
+    treasureText: "藤壶、生锈的锁，里面——有什么东西还记得太阳。",
+    takeRelic: "拿走遗物：{name}", claimedToast: "已获得{name}！",
+    takeGold: "改拿 90 枚金贝壳", takeGoldSub: "沉甸甸的，能花，但没有魔法。",
+    mysteryTitle: "奇异的微光",
+    mysteryText: "一座熔融玻璃的神龛在水下嗡鸣。它的基座环绕着牙齿的供品。",
+    pray: "在神龛前祈祷", praySub: "恢复 12 点生命。玻璃哼着摇篮曲。",
+    shrineToast: "神龛抚慰了你：生命 {hp}/{maxHp}。",
+    smash: "砸开神龛",
+    smashSub: "60% 掉出一张稀有牌。40% 它反咬你 9 点生命。",
+    smashWin: "里面封着一张牌：{name}！",
+    smashLose: "玻璃利齿！你损失 9 点生命。",
+    walkAway: "转身离开", walkSub: "有些微光是诱饵。你懂诱饵的。",
+    srcPearlHeart: "珍珠之心", srcRest: "休息", srcTea: "海带茶", srcShrine: "神龛",
+    endWinTitle: "塔灯已亮", endLoseTitle: "塔灯熄灭了……",
+    endWinText: "噬月巨口沉了下去，一百年来第一次，光洒满海面。今晚，船只将找到回家的路，守塔人。",
+    endLoseText: "黑暗合拢在塔楼的阶梯之上。但每一位守塔人离开时，灯都比来时更亮一点。再下潜一次吧。",
+    statBattles: "获胜战斗：{n}", statElites: "击败精英：{n}",
+    statDeck: "牌组：{n} 张", statDrafted: "构筑卡牌：{n}",
+    statGold: "◉ 获得金贝壳：{n}", statRelics: "遗物：{n}",
+    newRun: "新的一局",
+    deckTitle: "你的牌组 — {n} 张",
+    deckSummary: "{a} 张攻击 · {s} 张技能 · {p} 张能力",
+    clickChoose: " · 点一张牌选择它",
+    helpTitle: "如何守住光明",
+    helpHtml: `<div class="help-text">
+    <p>你是攀登溺亡灯塔的<b>守塔人</b>。抵达攀登 9/9，击败<b>噬月巨口</b>，重新点亮塔灯。</p>
+    <ul>
+      <li><b>灯油：</b>每回合 3 点（发光的圆球）。卡牌消耗 0-3 点灯油，未用完的灯油会消失。</li>
+      <li><b>灯火（0-10）：</b>光系牌（提灯挥击、投掷余烬、信号焰火、精炼灯油）可点燃灯笼。
+        <b>燃明（4-7）</b>时攻击 +1，<b>炽辉（8-10）</b>时 +2——包括光系牌本身。
+        灯火在回合结束时衰减 2 点；<b>微光（0-3）</b>时每回合第一张技能牌额外获得 3 点格挡，
+        黑暗也会向竞技场合拢。</li>
+      <li><b>手牌：</b>每回合抽 5 张，剩余的弃掉。抽牌堆空了？弃牌堆会洗回去。</li>
+      <li><b>意图：</b>每个敌人头顶的徽章是它的下一步——交叉剑是攻击伤害，盾牌是格挡，
+        箭头是增益，螺旋是减益，警告三角是下回合的蓄力重击。杀不掉的，就格挡。</li>
+      <li><b>状态：</b>格挡吸收伤害且每回合消失。光印 = 受到的伤害 +50%。
+        黯淡 = 造成的伤害 -25%。盐蚀 = 逐回合递减的毒。辉光 = 你的攻击额外造成伤害。</li>
+      <li><b>构筑：</b>每场战斗后从 3 张牌中选 1 张（或跳过）。精英与宝藏给予遗物。
+        休息可治疗或升级。商人出售卡牌、遗物和移除卡牌服务。</li>
+      <li><b>值得追的连招：</b>点燃至炽辉后打出双灯芯 / 离岸裂潮，盐蚀 + 盐蚀锐针，
+        格挡 + 镜面光盾，折光棱镜 + 双灯芯，精炼灯油 + 超新星。</li>
+      <li><b>按键：</b>1-9 出牌，方向键瞄准，回车确认，空格结束回合，D 牌组，M 地图，H 帮助，Esc 关闭。</li>
+    </ul></div>`,
+    rotateHint: "把手机横过来，看完整的塔楼——或者就这样继续玩。",
+    rotateDismiss: "就这样玩",
+    logWard: "盐晶结界 +{n} 格挡",
+    logStormZap: "风暴提灯电击",
+    logShuffle: "弃牌堆已洗回牌组。",
+    logHitEnemy: "{source}击中{name}，造成 {dealt} 点伤害{blocked}。",
+    logBlocked: "（{n} 点被格挡）",
+    logDeathSink: "{name}沉入黑暗！",
+    logHitKeeper: "{source}击中你，造成 {dealt} 点伤害{blocked}。",
+    logHeal: "{source}恢复了 {n} 点生命。",
+    logPlay: "你打出了<b>{name}</b>。",
+    logLightRise: "灯火升至 <b>{light}</b>（{tier}{attacks}）。",
+    logLightAttacks: "，攻击 +{n}",
+    logDimShelter: "微光庇护：第一张技能牌 +3 格挡。",
+    logMirror: "镜面光盾：+{n} 格挡。",
+    logReflected: "反射之光",
+    logLifesteal: "利维坦之噬",
+    logBrineGain: "{name}获得 {n} 层盐蚀。",
+    logGlowmarked: "{name}被光印了。",
+    logDimmed: "{name}陷入黯淡。",
+    logBrineAll: "盐蚀覆盖了所有敌人（+{n}）。",
+    logBlockGain: "+{n} 格挡。",
+    logOilGain: "+{n} 灯油。",
+    logRadiance: "辉光 +{n}：攻击更痛了。",
+    logWardGain: "盐晶结界：每回合 +{n} 格挡。",
+    logStormGain: "风暴提灯噼啪作响（每回合 {n}）。",
+    logEternal: "永燃灯焰：每回合 +1 灯油。",
+    logVictory: "胜利！塔灯燃得更亮了。",
+    logDefeat: "灯火摇曳……然后熄灭了。",
+    logLightGutter: "灯火降至 <b>{light}</b>（{tier}）。",
+    logBrineTick: "盐蚀侵蚀{name}，造成 {n} 点伤害。",
+    logDissolve: "{name}溶解了！",
+    logVenom: "毒液沾上了你的外套！",
+    logEnemyBlock: "{name}获得 {n} 点格挡。",
+    logEnemyBuff: "{name}：{label}（+{n} 力量）。",
+    logEnemyDebuff: "{name}：{label}。你陷入了{status}。",
+    wordDimmed: "黯淡", wordGlowmarked: "光印",
+    logEnemyHeal: "{name}恢复了 {n} 点生命。",
+    logEnemyCharge: "{name}{label}做好准备！",
+  },
+};
+
+/* ------------------------------------------------------- cards & relics */
+// Chinese card names keep the deep-sea lantern imagery; descriptions mirror
+// the English numbers exactly. `plus` is the upgraded (+) description.
+export const CARD_ZH = {
+  lampStrike: { name: "提灯挥击", text: "造成 <b>6</b> 点伤害。", plus: "造成 <b>9</b> 点伤害。" },
+  tideGuard: { name: "潮汐守御", text: "获得 <b>5</b> 点格挡。", plus: "获得 <b>8</b> 点格挡。" },
+  flare: { name: "信号焰火", text: "造成 <b>4</b> 点伤害。施加 <b>1</b> 层光印（受伤 +50%）。",
+    plus: "造成 <b>6</b> 点伤害。施加 <b>2</b> 层光印。" },
+  harpoon: { name: "锈蚀鱼叉", text: "造成 <b>8</b> 点伤害。", plus: "造成 <b>11</b> 点伤害。" },
+  doubleTap: { name: "双灯芯", text: "造成 <b>4</b> 点伤害两次。", plus: "造成 <b>5</b> 点伤害两次。" },
+  brineSplash: { name: "盐蚀飞溅", text: "造成 <b>3</b> 点伤害。施加 <b>3</b> 层盐蚀（毒）。",
+    plus: "造成 <b>3</b> 点伤害。施加 <b>5</b> 层盐蚀。" },
+  barnacleShell: { name: "藤壶甲壳", text: "获得 <b>8</b> 点格挡。", plus: "获得 <b>11</b> 点格挡。" },
+  oilSlick: { name: "浮油覆潮", text: "施加 <b>2</b> 层黯淡（造成伤害 -25%）。获得 <b>4</b> 点格挡。",
+    plus: "施加 <b>3</b> 层黯淡。获得 <b>6</b> 点格挡。" },
+  deepBreath: { name: "深潜换气", text: "抽 <b>2</b> 张牌。消耗。", plus: "抽 <b>3</b> 张牌。消耗。" },
+  emberToss: { name: "投掷余烬", text: "造成 <b>4</b> 点伤害。", plus: "造成 <b>6</b> 点伤害。" },
+  anchorDrop: { name: "重锚坠击", text: "造成 <b>14</b> 点伤害。", plus: "造成 <b>18</b> 点伤害。" },
+  kelpWrap: { name: "巨藻缠缚", text: "获得 <b>6</b> 点格挡。恢复 <b>2</b> 点生命。",
+    plus: "获得 <b>8</b> 点格挡。恢复 <b>4</b> 点生命。" },
+  prismLens: { name: "折光棱镜", text: "<b>能力：</b>你的攻击造成 <b>+1</b> 点伤害。",
+    plus: "<b>能力：</b>你的攻击造成 <b>+2</b> 点伤害。" },
+  saltWard: { name: "盐晶结界", text: "<b>能力：</b>每回合开始时获得 <b>3</b> 点格挡。",
+    plus: "<b>能力：</b>每回合获得 <b>5</b> 点格挡。" },
+  riptide: { name: "离岸裂潮", text: "对<b>所有</b>敌人造成 <b>5</b> 点伤害。",
+    plus: "对<b>所有</b>敌人造成 <b>8</b> 点伤害。" },
+  pressureWave: { name: "水压震波", text: "对<b>所有</b>敌人造成 <b>9</b> 点伤害。对所有敌人施加 <b>1</b> 层黯淡。",
+    plus: "对<b>所有</b>敌人造成 <b>12</b> 点伤害。对所有敌人施加 <b>1</b> 层黯淡。" },
+  brineNeedle: { name: "盐蚀锐针", text: "造成 <b>5</b> 点伤害。若目标已有盐蚀，额外造成 <b>5</b> 点。",
+    plus: "造成 <b>7</b> 点伤害。若目标已有盐蚀，额外造成 <b>7</b> 点。" },
+  mirrorShield: { name: "镜面光盾", text: "使你的格挡翻倍，然后造成等量的伤害。",
+    plus: "获得 <b>4</b> 点格挡，并额外获得等同于你当前格挡的格挡，然后造成等量的伤害。" },
+  secondWind: { name: "重振之息", text: "获得 <b>1</b> 点灯油。抽 <b>1</b> 张牌。",
+    plus: "获得 <b>1</b> 点灯油。抽 <b>2</b> 张牌。" },
+  lampOil: { name: "精炼灯油", text: "获得 <b>1</b> 点灯油。消耗。", plus: "获得 <b>2</b> 点灯油。消耗。" },
+  gaffHook: { name: "倒刺渔钩", text: "造成 <b>7</b> 点伤害。抽 <b>1</b> 张牌。",
+    plus: "造成 <b>10</b> 点伤害。抽 <b>1</b> 张牌。" },
+  fogBank: { name: "海雾迷障", text: "获得 <b>13</b> 点格挡。抽 <b>1</b> 张牌。",
+    plus: "获得 <b>17</b> 点格挡。抽 <b>1</b> 张牌。" },
+  venomTide: { name: "剧毒暗潮", text: "对<b>所有</b>敌人施加 <b>6</b> 层盐蚀。",
+    plus: "对<b>所有</b>敌人施加 <b>9</b> 层盐蚀。" },
+  supernova: { name: "超新星", text: "对<b>所有</b>敌人造成 <b>22</b> 点伤害。消耗。",
+    plus: "对<b>所有</b>敌人造成 <b>30</b> 点伤害。消耗。" },
+  leviathanBite: { name: "利维坦之噬", text: "造成 <b>16</b> 点伤害。恢复造成伤害的一半生命。",
+    plus: "造成 <b>21</b> 点伤害。恢复未被格挡伤害的一半生命。" },
+  eternalFlame: { name: "永燃灯焰", text: "<b>能力：</b>每回合额外获得 <b>1</b> 点灯油。",
+    plus: "<b>能力：</b>每回合额外获得 <b>1</b> 点灯油。" },
+  stormLantern: { name: "风暴提灯", text: "<b>能力：</b>回合开始时，对一个随机敌人造成 <b>4</b> 点伤害。",
+    plus: "<b>能力：</b>回合开始时，电击一个随机敌人，造成 <b>7</b> 点伤害。" },
+  tidecaller: { name: "唤潮者", text: "抽 <b>3</b> 张牌。获得 <b>5</b> 点格挡。",
+    plus: "抽 <b>4</b> 张牌。获得 <b>7</b> 点格挡。" },
+  executioner: { name: "溺亡丧钟", text: "造成 <b>12</b> 点伤害。对生命低于一半的敌人造成<b>双倍</b>伤害。",
+    plus: "造成 <b>16</b> 点伤害。对生命低于一半的敌人造成<b>双倍</b>伤害。" },
+};
+
+export const RELIC_ZH = {
+  brassKey: { name: "黄铜钥匙", text: "每回合额外获得 1 点灯油。" },
+  pearlHeart: { name: "珍珠之心", text: "每场战斗后恢复 4 点生命。" },
+  sharkTooth: { name: "鲨鱼之牙", text: "你的攻击造成 +1 点伤害。" },
+  tideClock: { name: "潮汐之钟", text: "每回合多抽 1 张牌。" },
+  coralArmor: { name: "珊瑚铠甲", text: "每场战斗开始时获得 8 点格挡。" },
+  luckyShell: { name: "幸运贝壳", text: "敌人掉落的金贝壳 +50%。" },
+  ironLung: { name: "铁肺", text: "生命上限 +14（并恢复 14 点）。" },
+  stormGlass: { name: "风暴之镜", text: "每场战斗开始时获得 1 点辉光。" },
+};
+
+/* -------------------------------------------------------------- enemies */
+export const ENEMY_ZH = {
+  guppy: "提灯幼鱼",
+  crab: "锈铜蟹",
+  jelly: "幽月水母",
+  eel: "静电海鳗",
+  angler: "伪灯诡影",
+  squid: "墨渊乌贼",
+  hermit: "寄居骑士",
+  siren: "溺亡塞壬",
+  maw: "噬月巨口",
+};
+
+/** Enemy move labels, keyed by their English source label. */
+export const MOVE_ZH = {
+  "Nibble": "啃咬",
+  "Double nibble": "双重啃咬",
+  "Puffs up": "鼓起身体",
+  "Snap claw": "钳击",
+  "Shell up": "缩壳防御",
+  "Crusher claw": "粉碎巨钳",
+  "Numbing sting": "麻痹蜇刺",
+  "Tentacle lash": "触须抽打",
+  "Venom drift": "毒液漂流",
+  "Arc discharge": "电弧放电",
+  "Charges up": "蓄电",
+  "High voltage": "高压电击",
+  "Ambush bite": "伏击撕咬",
+  "Hypnotic lure": "催眠诱饵",
+  "Snap snap": "连环咬合",
+  "Beak strike": "喙击",
+  "Ink cloud": "墨云",
+  "Blinding ink": "致盲墨汁",
+  "Lance charge": "长枪冲锋",
+  "Raises shield-shell": "举起盾壳",
+  "War hymn": "战争颂歌",
+  "Spear flurry": "长矛乱舞",
+  "Shattering note": "碎裂音符",
+  "Siren song": "塞壬之歌",
+  "Choir of teeth": "利齿合唱",
+  "Drinks the tide": "饮下潮汐",
+  "Moonbite": "噬月之咬",
+  "Thousand teeth": "千齿噬咬",
+  "The tide rises": "潮汐上涨",
+  "Eclipse gaze": "日食凝视",
+  "SWALLOW THE LIGHT": "吞噬光明",
+  "Inhales the sea…": "正在吞吸海水……",
+};
+
+/* ----------------------------------------------------------------- rooms */
+export const ROOM_ZH = {
+  battle: { label: "战斗", blurb: "有什么东西盘踞在这里。" },
+  elite: { label: "精英", blurb: "深海的冠军。丰厚的奖励。" },
+  rest: { label: "休息", blurb: "一团气穴。治疗或升级一张牌。" },
+  shop: { label: "商店", blurb: "潮汐商人以贝壳交易。" },
+  treasure: { label: "宝藏", blurb: "一个溺亡的保险箱，无人看守。" },
+  mystery: { label: "未知", blurb: "奇异的微光。风险与回报。" },
+  boss: { label: "首领", blurb: "噬月巨口。" },
+};
+
+/* --------------------------------------------------------- lookup helpers */
+export function cardNameZh(id) { return CARD_ZH[id]?.name || null; }
+export function cardTextZh(id, upgraded) {
+  const entry = CARD_ZH[id];
+  if (!entry) return null;
+  return upgraded && entry.plus ? entry.plus : entry.text;
+}
+export function relicNameZh(id) { return RELIC_ZH[id]?.name || null; }
+export function relicTextZh(id) { return RELIC_ZH[id]?.text || null; }
+export function enemyNameZh(id) { return ENEMY_ZH[id] || null; }
+export function moveLabelZh(label) { return MOVE_ZH[label] || null; }
+export function roomZh(type) { return ROOM_ZH[type] || null; }
