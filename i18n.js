@@ -1,7 +1,6 @@
 // Lanternfall i18n — Chinese / English.
 // Language resolution order: ?lang=zh|en URL parameter (also saved),
-// then the saved localStorage choice, then navigator.language
-// (zh* -> Chinese, anything else -> English).
+// then the saved localStorage choice, then English (default fallback).
 // Game data files keep their English source strings; this module holds
 // every translation and the helpers that pick the right one at render time,
 // so switching language never touches game logic or numbers.
@@ -18,8 +17,7 @@ function detectLang() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === "zh" || saved === "en") return saved;
   } catch { /* localStorage unavailable */ }
-  const nav = (typeof navigator !== "undefined" && navigator.language) || "en";
-  return nav.toLowerCase().startsWith("zh") ? "zh" : "en";
+  return "en"; // English default fallback (CrazyGames); ?lang= / saved choice win
 }
 
 let currentLang = detectLang();
@@ -86,8 +84,8 @@ const STRINGS = {
     darkTagAttack: "½dmg·+2Brine",
     darkTagSkill: "+3Blk·Lt-1",
     darkTagPower: "cost-1·Lt-2",
-    dialLamp: "Dial Lamp", dialLampSub: "left card → right end · 1/turn",
-    dialUsed: "Dial used this turn", dialNeedCards: "Need at least 2 cards to dial.",
+    dialLamp: "Shift", dialLampSub: "left card → right end · 1/turn",
+    dialUsed: "Shift used this turn", dialNeedCards: "Need at least 2 cards to Shift.",
     burnCard: "Burn Card", burnCardSub: "once per battle · +1 Oil, +2 Light, draw 1",
     burnPick: "Burning: tap a hand card to destroy it forever (+1 Oil, +2 Light, draw 1). Tap Burn again or Esc to cancel.",
     burnUsed: "Already burned a card this battle.",
@@ -161,6 +159,7 @@ const STRINGS = {
     evTitheOpt: "Pay 50 gold shells", evTitheSub: "+8 Max HP and heal 8 HP.",
     evDoneToast: "The tower accepts your offering.",
     touchPreviewHint: "Tap the card again to play it.",
+    tapAgainPlay: "Tap again to play",
     srcPearlHeart: "Pearl Heart", srcRest: "Rest", srcTea: "Kelp tea", srcShrine: "The shrine",
     endWinTitle: "The Lamp Is Lit", endLoseTitle: "The Lamp Goes Out…",
     endWinText: "The Maw sinks, and for the first time in a hundred years light spills across the waves. Ships will find their way home tonight, Keeper.",
@@ -188,7 +187,7 @@ const STRINGS = {
         BLAZING all. Lit cards play true; cards in the <b>Dark</b> mutate: Attacks deal half
         damage but apply 2 Brine, Skills gain +3 Block and dim the light by 1, Powers cost
         1 less and dim it by 2. Playing a card shifts the hand left; new draws enter at the
-        right. <b>Dial Lamp</b> (once a turn, free) rotates the leftmost card to the right end.</li>
+        right. <b>Shift</b> (once a turn, free) rotates the leftmost card to the right end.</li>
       <li><b>Burn:</b> once per battle, burn a hand card in the lamp — it leaves your deck
         forever, and you gain 1 Oil, +2 Light and draw 1. Not allowed at 5 or fewer cards.</li>
       <li><b>Intents:</b> the badge over each enemy is its next move — crossed swords attack
@@ -214,7 +213,7 @@ const STRINGS = {
     deepDesc0: "The drowned tower, as it was.",
     deepDesc1: "Deep 1 — enemies +10% HP (Boss excluded).",
     deepDesc2: "Deep 2 — enemies deal +10% damage (rounded down); one extra Elite.",
-    deepDesc3: "Deep 3 — battles start at 3 Lantern Light, but turn 1 grants a free extra Dial.",
+    deepDesc3: "Deep 3 — battles start at 3 Lantern Light, but turn 1 grants a free extra Shift.",
     deepDesc4: "Deep 4 — shop +15% prices, rest heals 25%.",
     deepDesc5: "Deep 5 — Boss +18% HP and 12 Block at half health; you start at 58 HP.",
     deepChip: "Deep {n}",
@@ -223,7 +222,7 @@ const STRINGS = {
     tutStep1: "① The 4th card sits in the <b>Dark</b> — dark Attacks deal <b>half damage</b> but apply Brine. <b>Click to play this card!</b>",
     tutStep2: "② Play from the <b>left</b>: the hand shifts left and dark cards <b>cross into the Light</b>. Guard the 5-damage nibble, strike at full strength.",
     tutStep3: "③ Now both strikes are <b>lit</b> — finish it at full damage. That is the Light Window.",
-    tutDialHint: "New: <b>Dial Lamp</b> (R) — rotate the leftmost card to the dark end, once per turn, free.",
+    tutDialHint: "New: <b>Shift</b> (R) — rotate the leftmost card to the dark end, once per turn, free.",
     tutBurnHint: "New: <b>Burn Card</b> (B) — once per battle, destroy a hand card forever for +1 Oil, +2 Light, draw 1.",
     crossPreview: "will cross the light boundary",
     intentJunk: "junk",
@@ -253,7 +252,7 @@ const STRINGS = {
     logDarkBrine: "Dark brine coats {name} (+2).",
     logDarkSkill: "Dark face: {name} thickens the gloom — +3 Block, Light -1.",
     logDarkPower: "Dark face: {name} feeds on the dark — Light falls to {light}.",
-    logDial: "You dial the lamp — the leftmost card drifts to the dark end.",
+    logDial: "You Shift the lamp — the leftmost card drifts to the dark end.",
     logBurn: "You burn <b>{name}</b> in the lamp: +1 Oil, +2 Light, draw 1. Deck now {n} cards.",
     logMirror: "Mirror Shield: +{n} Block.",
     logReflected: "Reflected light",
@@ -397,6 +396,7 @@ const STRINGS = {
     evTitheOpt: "支付 50 枚金贝壳", evTitheSub: "生命上限 +8 并恢复 8 点生命。",
     evDoneToast: "塔楼接受了你的供品。",
     touchPreviewHint: "再点一次这张牌即可打出。",
+    tapAgainPlay: "再点一次打出",
     srcPearlHeart: "珍珠之心", srcRest: "休息", srcTea: "海带茶", srcShrine: "神龛",
     endWinTitle: "塔灯已亮", endLoseTitle: "塔灯熄灭了……",
     endWinText: "噬月巨口沉了下去，一百年来第一次，光洒满海面。今晚，船只将找到回家的路，守塔人。",

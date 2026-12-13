@@ -15,6 +15,13 @@ import { creatureSvg, iconSvg, keeperArt } from "./art.js";
 import { setLightTier, setSoundEnabled, sfx, unlockAudio } from "./audio.js";
 
 const $ = (id) => document.getElementById(id);
+const GOLD_CAP = 120;
+/** Add gold capped at GOLD_CAP; returns the amount actually gained. */
+function gainGold(p, amount) {
+  const gained = Math.max(0, Math.min(amount, GOLD_CAP - p.gold));
+  p.gold += gained;
+  return gained;
+}
 const SCREENS = ["title", "map", "battle", "reward", "room", "end"];
 
 const state = {
@@ -117,6 +124,7 @@ function continueRun() {
   if (save.rngState != null && state.rng.setState) state.rng.setState(save.rngState);
   state.deep = save.deep || 0;
   state.player = { ...save.player, deck: save.player.deck.map(reviveCard) };
+  state.player.gold = Math.min(state.player.gold || 0, GOLD_CAP);
   state.map = { floors: save.floors,
     nodes: new Map(save.floors.flat().map((n) => [n.id, n])) };
   state.currentRoomId = save.currentRoomId;
@@ -541,7 +549,8 @@ function cardElement(card, { keyIndex = null, dark = false, battle = null } = {}
     <div class="card-art">${iconSvg(d.icon, "icon card-icon")}</div>
     <div class="card-type">${t("type" + d.type[0].toUpperCase() + d.type.slice(1))} · ${t("rarity" + d.rarity[0].toUpperCase() + d.rarity.slice(1))}</div>
     <div class="card-text">${dark ? darkCardText(card, d, battle) : d.displayText}</div>
-    <div class="card-foot">${darkTag}${cardLightGain(card) ? `<span class="light-tag">${t("lightTag", { n: cardLightGain(card) })}</span>` : ""}${d.exhaust ? `<span class="exhaust-tag">${t("exhaustTag")}</span>` : ""}</div>`;
+    <div class="card-foot">${darkTag}${cardLightGain(card) ? `<span class="light-tag">${t("lightTag", { n: cardLightGain(card) })}</span>` : ""}${d.exhaust ? `<span class="exhaust-tag">${t("exhaustTag")}</span>` : ""}</div>
+    <div class="tap-again-hint">${t("tapAgainPlay")}</div>`;
   return el;
 }
 
@@ -785,7 +794,7 @@ function showReward() {
   let gold = kind === "elite" ? 55 + Math.floor(state.rng() * 30)
     : 18 + Math.floor(state.rng() * 16);
   if (p.relics.includes("luckyShell")) gold = Math.floor(gold * 1.5);
-  p.gold += gold;
+  gold = gainGold(p, gold); // capped at 120; reward text shows actual gain
   state.stats.goldEarned += gold;
   const relicId = kind === "elite" ? randomUnownedRelic() : null;
   if (relicId) grantRelic(relicId);
@@ -926,7 +935,9 @@ function renderShop() {
   roomOption("scissors", t("removal").replace("75", String(shopPrice(75))), t("removalSub"),
     () => {
       if (p.gold < shopPrice(75)) { toast(t("notGold")); return; }
+      if (p.deck.length <= 5) { toast(t("burnTooFew")); return; }
       openDeckOverlay(t("chooseRemove"), (card) => {
+        if (p.deck.length <= 5) { closeOverlay(); return; } // deck must stay > 5
         p.gold -= shopPrice(75);
         p.deck.splice(p.deck.indexOf(card), 1);
         shop.removalUsed = true;
@@ -934,7 +945,7 @@ function renderShop() {
         closeOverlay();
         renderShop();
       });
-    }, shop.removalUsed || p.gold < shopPrice(75));
+    }, shop.removalUsed || p.gold < shopPrice(75) || p.deck.length <= 5);
   roomOption("cup", t("tea").replace("40", String(shopPrice(40))), t("teaSub"),
     () => {
       if (p.gold < shopPrice(40)) { toast(t("notGold")); return; }
@@ -963,8 +974,7 @@ function renderTreasure() {
     });
   }
   roomOption("orb", t("takeGold"), t("takeGoldSub"), () => {
-    p.gold += 90;
-    state.stats.goldEarned += 90;
+    state.stats.goldEarned += gainGold(p, 90);
     sfx.coin();
     renderMap();
   });
@@ -974,18 +984,18 @@ function renderTreasure() {
  *  mystery room and stored in roomData so saves/language switches keep it. */
 const COST_EVENTS = [
   { key: "Blood", icon: "heart",
-    can: (p) => p.hp > 12,
+    can: (p) => p.hp > 12, // locked when hp <= cost: never suicide
     apply: (p) => { p.hp -= 12; const id = randomUnownedRelic();
-      if (id) grantRelic(id); else p.gold += 90; } },
+      if (id) grantRelic(id); else state.stats.goldEarned += gainGold(p, 90); } },
   { key: "Wick", icon: "lantern",
     can: (p) => p.deck.length > 5,
     apply: null }, // card picker handled in renderMystery
   { key: "Vault", icon: "chest",
-    can: (p) => p.maxHp > 20,
+    can: (p) => p.maxHp > 20 && p.hp > 6, // hp <= cost locks it too
     apply: (p) => { p.maxHp -= 6; p.hp = Math.min(p.hp, p.maxHp);
-      p.gold += 150; state.stats.goldEarned += 150; } },
+      state.stats.goldEarned += gainGold(p, 150); } },
   { key: "Mirror", icon: "orb",
-    can: (p) => p.hp > 10 && p.deck.some((c) => !c.up),
+    can: (p) => p.hp > 10 && p.deck.some((c) => !c.up), // hp <= cost locked
     apply: (p) => { p.hp -= 10;
       const pool = p.deck.filter((c) => !c.up);
       for (let i = 0; i < 2 && pool.length; i++)
@@ -1013,6 +1023,7 @@ function renderMystery() {
   roomOption(ev.icon, t("ev" + ev.key + "Opt"), t("ev" + ev.key + "Sub"), () => {
     if (ev.key === "Wick") {
       openDeckOverlay(t("chooseRemove"), (card) => {
+        if (p.deck.length <= 5) { closeOverlay(); renderMap(); return; }
         p.deck.splice(p.deck.indexOf(card), 1);
         p.maxLightBonus = (p.maxLightBonus || 0) + 2;
         toast(t("evDoneToast"));
@@ -1243,7 +1254,7 @@ function setupScene(scene) {
   if (scene === "fallen") {
     newRun(20261213);
     const p2 = state.player;
-    p2.hp = 52; p2.gold = 164;
+    p2.hp = 52; p2.gold = 120;
     p2.relics = ["charredWick", "moonEye", "crackedLens"];
     p2.deck.push(makeCard("anchorDrop"), makeCard("prismLens"), makeCard("riptide"));
     state.currentRoomId = state.map.floors[8][0].id;
@@ -1443,11 +1454,13 @@ $("btn-lang").addEventListener("click", () => {
 /* Portrait phones: a dismissible rotate hint; the game stays playable. */
 function updateRotateHint() {
   const portraitPhone = window.innerWidth < 560 && window.innerHeight > window.innerWidth;
-  const dismissed = sessionStorage.getItem("lanternfall-rotate-dismissed") === "1";
+  let dismissed = false;
+  try { dismissed = sessionStorage.getItem("lanternfall-rotate-dismissed") === "1"; }
+  catch { /* storage unavailable (sandbox/private mode) */ }
   $("rotate-hint").classList.toggle("hidden", !portraitPhone || dismissed);
 }
 $("btn-rotate-dismiss").addEventListener("click", () => {
-  sessionStorage.setItem("lanternfall-rotate-dismissed", "1");
+  try { sessionStorage.setItem("lanternfall-rotate-dismissed", "1"); } catch { /* ignore */ }
   updateRotateHint();
 });
 window.addEventListener("resize", updateRotateHint);
