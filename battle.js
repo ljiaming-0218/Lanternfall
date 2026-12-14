@@ -59,6 +59,8 @@ export function newBattle(player, enemies, rng, opts = {}) {
     keeper:keeperSpec(opts.keeper)?.id||null, keeperGuardTurn:0, keeperLitPlays:0, keeperExtraDial:0,
     allowParley:opts.allowParley===true, contractParley:opts.contractParley===true, companion:companionKind(opts.companion)?opts.companion:null,
     companionStance: ["lamp","tide"].includes(opts.companionStance)?opts.companionStance:null,
+    crabCrew: opts.crabCrew && opts.companion==="crab" ? {hp:10,maxHp:10,actedTurn:0,cover:0,crashUsed:false} : null,
+    knightReads: opts.knightReads ? {bright:0,dark:0,guard:0,streak:0,pending:false,used:false} : null,
     darkBrineTurn:new Map(), companionUsed:false, recruited:false, pactMarks:new Set(),
     habits:{bright:0,dark:0,guard:0}, counter:opts.counter&&enemies.length?{kind:opts.counter,uid:enemies[0].uid,used:false}:null,
     lightFromRight:false, expWire:false, expChain:{last:null,n:0,hits:0},
@@ -208,6 +210,7 @@ export function cardLightGain(card) {
 }
 
 export function startPlayerTurn(player, battle, events) {
+  if(battle.crabCrew)battle.crabCrew.cover=0;
   battle.expChain={last:null,n:0,hits:0};
   battle.keeperLitPlays=0;battle.keeperExtraDial=0;
   battle.lightFromRight=false;
@@ -324,7 +327,14 @@ export function damageKeeper(player, battle, rawAmount, events, source, crewHit=
   if(crewHit)amount-=crewHitCut(crewHit.intent,crewHit.index,amount);
   const blocked = Math.min(battle.block, amount);
   battle.block -= blocked;
-  const dealt = amount - blocked;
+  let dealt = amount - blocked;
+  const crab=battle.crabCrew;
+  if(crab?.hp>0 && crab.cover>0 && dealt>0){
+    const intercepted=Math.min(crab.hp,crab.cover,dealt);
+    crab.hp-=intercepted;crab.cover-=intercepted;dealt-=intercepted;
+    note(events,"锈铜蟹替你承受 "+intercepted+" 点伤害"+(crab.hp===0?"，本场退场。":"。"),
+      "Rust Crab takes "+intercepted+" damage for you"+(crab.hp===0?" and retreats.":"."));
+  }
   player.hp = Math.max(0, player.hp - dealt);
   events.push({ kind: "hurt", who: "keeper", amount: dealt, blocked,
     text: t("logHitKeeper", { source, dealt,
@@ -361,6 +371,11 @@ export function playCard(player, battle, card, target, events) {
   battle.cardsPlayed++;
   if(d.type==="attack"&&d.dmg)battle.habits[dark?"dark":"bright"]++;
   else if(d.type==="skill"&&d.block>=3)battle.habits.guard++;
+  const read=battle.knightReads;
+  if(read&&!read.used){
+   if(d.type==="attack"&&d.dmg)read[dark?"dark":"bright"]++;
+   else if(d.type==="skill"&&d.block>=3)read.guard++;
+  }
   const name = cardDisplayName(card);
   events.push({ kind: "play", text: t("logPlay", { name }) });
 
@@ -431,7 +446,7 @@ export function playCard(player, battle, card, target, events) {
       // Dark-face Attack: +2 Brine (+1 Abyss Prism), once per card per enemy.
       if (dark && d.type === "attack" && enemy.hp > 0) {
         enemy.brine += 2 + (battle.relics.includes("abyssPrism") ? 1 : 0);
-        if(battle.companionStance==="tide")battle.darkBrineTurn.set(enemy.uid,battle.turn);
+        if(battle.companionStance==="tide"||battle.crabCrew)battle.darkBrineTurn.set(enemy.uid,battle.turn);
         events.push({ kind: "status", who: enemy.uid,
           text: t("logDarkBrine", { name: enemyDisplayName(enemy) }) });
       }
@@ -451,6 +466,10 @@ export function playCard(player, battle, card, target, events) {
     events.push({ kind: "status", who: target.uid,
       text: t("logInterrupt", { name: enemyDisplayName(target),
         label: moveDisplayLabel(m.label), before, after: fmt(m.value, m.hits) }) });
+  }
+  if(dark&&d.type==="attack"&&d.dmg&&!d.all&&target?.hp>0&&target.intent?.kind==="knightShade"&&!target.intent.foiled){
+    target.intent={...target.intent,foiled:true};
+    note(events,"暗攻掀开黑幕：骑士这回合无法遮灯。","Your dark attack tears the veil. The Knight cannot shade the lamp this turn.");
   }
   if (d.dmg && d.type === "attack" && battle.refractNext) battle.refractNext = false;
   if (d.coronaPer) battle.light = 0;
@@ -653,7 +672,7 @@ export function recruitEnemy(player,b,enemy,events,pay="oil"){
  else if(pay==="gold")player.gold-=offer.cost;
  else if(pay==="light")b.light-=offer.cost;
  else b.block-=offer.cost;
- b.recruited=true;b.companion=enemy.id;b.companionUsed=true;
+ b.recruited=true;b.companion=enemy.id;b.companionUsed=true;b.crabCrew=null;
  enemy.recruited=true;enemy.hp=0;
  note(events,"招安 "+enemyDisplayName(enemy)+"：下一战起可以呼援","Recruited "+enemyDisplayName(enemy)+"; can assist starting next battle");
  checkBattleEnd(player,b,events);
@@ -661,7 +680,7 @@ export function recruitEnemy(player,b,enemy,events,pay="oil"){
 }
 export function callCompanion(player,b,events){
  const kind=companionKind(b.companion);
- if(!kind||b.companionStance==="tide"||b.companionUsed||b.busy||b.over)return false;
+ if(!kind||b.crabCrew||b.companionStance==="tide"||b.companionUsed||b.busy||b.over)return false;
  const first=b.enemies.find(e=>e.hp>0);if(!first)return false;
  b.companionUsed=true;
  if(kind==="guard"){
@@ -677,8 +696,25 @@ export function callCompanion(player,b,events){
  return true;
 }
 
+export function canCrabAct(b){
+ return !!(b.crabCrew?.hp>0 && b.crabCrew.actedTurn!==b.turn && !b.over && !b.busy
+   && b.enemies.some(e=>e.hp>0));
+}
+export function coverWithCrab(b,events){
+ if(!canCrabAct(b))return false;
+ const crab=b.crabCrew;
+ crab.actedTurn=b.turn;
+ crab.cover=Math.min(4,crab.hp);
+ note(events,"锈铜蟹护卫：本回合最多为你承受 "+crab.cover+" 点伤害。","Rust Crab covers up to "+crab.cover+" damage this turn.");
+ return true;
+}
 export function ramPreview(enemy,b=null){
  const m=enemy?.intent;
+ if(b?.crabCrew){
+  if(!canCrabAct(b)||b.crabCrew.crashUsed||!b.enemies.includes(enemy)||enemy.hp<=0||
+     m?.kind!=="attack"||!(m.interruptible||m.charge)||b.darkBrineTurn.get(enemy.uid)!==b.turn||enemy.brine<1)return null;
+  return {kind:"crabCrash",value:Math.min(4,m.value)};
+ }
  if(b?.companionStance==="tide"){
   // The base dark-card interrupt still works. The combo can trim its
   // remaining heavy strike, but never a guard, windup, or routine attack.
@@ -693,6 +729,21 @@ export function ramPreview(enemy,b=null){
  return null;
 }
 export function ramCompanion(player,b,enemy,events){
+ if(b.crabCrew){
+  if(!canCrabAct(b)||!b.enemies.includes(enemy)||enemy.hp<=0)return false;
+  const result=ramPreview(enemy,b);
+  b.crabCrew.actedTurn=b.turn;
+  damageEnemy(player,b,enemy,result?5:2,events,result?tx("破势重撞","Shellbreak"):tx("锈铜蟹夹击","Rust Crab pincer"));
+  if(result){b.crabCrew.crashUsed=true;enemy.brine--;}
+  if(result&&enemy.hp>0){
+   // Replace this predicted action, not the template or next turn's intent.
+   const light={kind:"attack",label:tx("破势 · 轻击","Shattered stance · Light strike"),value:result.value,hits:1};
+   enemy.intent=light;
+   note(events,"破势重撞 · 消耗 1 盐蚀，敌人的重击变为一次轻击。","Shellbreak spends 1 Brine and turns the charge into a single light strike.");
+  }
+  checkBattleEnd(player,b,events);
+  return true;
+ }
  if(!companionKind(b.companion)||b.companionStance==="lamp"||b.companionUsed||b.busy||b.over||!b.enemies.includes(enemy)||enemy.hp<=0)return false;
  b.companionUsed=true;
  damageEnemy(player,b,enemy,6,events,tx("随从撞击","Companion ram"));
@@ -746,6 +797,13 @@ export function runEnemyTurn(player, battle, events) {
   if (battle.weak > 0) battle.weak--;
   if (battle.vulnerable > 0) battle.vulnerable--;
 
+  const read=battle.knightReads;
+  if(read&&!read.used){
+    const litHeavy=read.bright>=2&&read.bright>read.dark+read.guard;
+    read.streak=litHeavy?read.streak+1:0;
+    if(read.streak>=2)read.pending=true;
+    read.bright=read.dark=read.guard=0;
+  }
   for (const enemy of battle.enemies) {
     if (enemy.hp <= 0) continue;
     const counter=battle.counter;
@@ -814,6 +872,9 @@ export function runEnemyTurn(player, battle, events) {
         enemy.hp = Math.min(enemy.maxHp, enemy.hp + move.value);
         events.push({ kind: "heal", who: enemy.uid, amount: move.value, text: t("logEnemyHeal", { name: enemyDisplayName(enemy), n: move.value }) });
         if (move.windupNext) events.push({ kind: "status", who: enemy.uid, text: t("logWindup", { name: enemyDisplayName(enemy), label: moveDisplayLabel(move.windupNext) }) });
+      } else if (move.kind === "knightShade"&&!move.foiled) {
+        const lost=Math.min(battle.light,move.value);battle.light-=lost;
+        note(events,"骑士遮灯：灯火 −"+lost,"Knight's Shade: −"+lost+" Light");
       } else if (move.kind === "charge") {
         events.push({ kind: "status", who: enemy.uid, text: t("logEnemyCharge", { name: enemyDisplayName(enemy), label: moveDisplayLabel(move.label) }) });
       }
@@ -822,6 +883,13 @@ export function runEnemyTurn(player, battle, events) {
     if (enemy.weak > 0) enemy.weak--;
     if (checkBattleEnd(player, battle, events)) return;
     rollIntent(enemy, battle.rng);
+    // Keep the shield → heavy cadence intact; replace one routine action only.
+    if(enemy.id==="hermit"&&read?.pending&&!read.used&&!enemy.intent?.interruptible&&!enemy.intent?.windupNext){
+      enemy.intent={kind:"knightShade",value:3,label:"Read the Lamp"};
+      read.pending=false;read.used=true;
+      note(events,"骑士看出你连续两回合偏亮攻，预告遮灯。暗攻可拆招。",
+        "The Knight read two bright-heavy turns and telegraphs Shade. A dark attack can foil it.");
+    }
   }
   battle.turn++;
   checkBattleEnd(player, battle, events);

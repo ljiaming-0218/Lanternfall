@@ -283,6 +283,21 @@ export function recoverSalvage(exp,node) {
  bag[node.cabin-1]=Math.max(before,value);
  return bag[node.cabin-1]-before;
 }
+export const INTEL_COST=2, INTEL_CAP=12;
+export function intelBalance(record){
+ return Math.max(0,Math.min(INTEL_CAP,Number.isInteger(record?.intelBank)?record.intelBank:0));
+}
+export function saveHaul(record,outcome,earnIntel){
+ const bank=intelBalance(record);
+ const increase=earnIntel&&(outcome.outcome==="cleared"||outcome.outcome==="extracted")?
+  Math.max(0,Math.min(INTEL_CAP-bank,outcome.secured)):0;
+ return {...record,best:Math.max(Number(record.best)||0,outcome.secured),
+  last:{...outcome,intelEarned:increase},intelBank:bank+increase};
+}
+export function buyRouteIntel(record,runId){
+ if(!runId||record.intelRun===runId||intelBalance(record)<INTEL_COST)return null;
+ return {...record,intelBank:intelBalance(record)-INTEL_COST,intelRun:runId};
+}
 export function extractionOffer(exp,node,cleared,hp) {
  if(!exp||exp.extractionResult||!node||!cleared||!(hp>0)||node.expKind!=="exit"||![1,2].includes(node.cabin))return null;
  const held=carriedSalvage(exp);

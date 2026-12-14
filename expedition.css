@@ -364,3 +364,24 @@ html[data-sideways="1"] .classic-overview { --overview-node:clamp(14px,calc((100
 .enemy-contract { margin:.25rem auto 0; border:1px solid #45647b; border-radius:.3rem; max-width:max-content; padding:.125rem .3rem; color:#d3e3ef; background:#101e2a; font-size:.875rem; line-height:1.25; text-align:center; }
 .enemy-contract.ready { color:#fff0b1; border-color:#e7b458; background:#36291c; }
 .enemy .hpbar .contract-threshold { position:absolute; top:0; bottom:0; width:2px; background:#ffe193; z-index:1; pointer-events:none; }
+
+#exp-companion-field meter{width:100%;min-width:60px;height:8px;accent-color:#76ceb4;}
+
+/* Keep "continue" and historical results visually separate from fresh starts. */
+.mode-entry #exp-title{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;justify-items:stretch}
+.mode-entry #exp-title .exp-resume{display:grid;gap:3px;line-height:1.18;padding:9px 12px}
+.exp-resume small{display:block;font-size:.78em;font-weight:600;line-height:1.35}
+.mode-entry #exp-title .exp-title-secondary{width:100%;margin:0}
+.exp-record{display:grid;grid-template-columns:minmax(0,1fr);gap:3px;margin:0;padding:8px 10px;border:1px solid #456370;border-radius:8px;background:#0a1d28;color:#e1eced;font-variant-numeric:tabular-nums}
+.exp-record strong{color:#ffe1a0;font-size:.95em}
+.exp-record small{color:#b9cdd7}
+#exp-extract-confirm{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+#exp-extract-confirm p{grid-column:1/-1;margin:0 0 6px}
+#exp-extract-confirm button{margin:0;width:100%;padding:8px;min-height:44px;font-size:1rem}
+@media(max-width:380px){#exp-extract-confirm{grid-template-columns:minmax(0,1fr)}}
+.exp-intel{display:grid;gap:7px;background:#102a36;border:1px solid #557782;border-radius:8px;padding:9px 12px;color:#e2ecef}
+.exp-intel strong{color:#ffe4a1;font-size:.94rem}
+.exp-intel p,.exp-intel ul{margin:0;line-height:1.4;font-size:.84rem}
+.exp-intel ul{padding-inline-start:1.1em}
+.exp-intel button{margin:0;min-height:43px}
+.exp-intel button:disabled{opacity:.62;cursor:not-allowed}

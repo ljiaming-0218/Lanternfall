@@ -791,6 +791,7 @@ export const MOVE_ZH = {
   "Lance charge": "长枪冲锋",
   "Raises shield-shell": "举起盾壳",
   "War hymn": "战争颂歌",
+  "Read the Lamp": "识破亮攻 · 遮灯",
   "Spear flurry": "长矛乱舞",
   "Shattering note": "碎裂音符",
   "Siren song": "塞壬之歌",
