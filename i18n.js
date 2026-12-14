@@ -17,7 +17,7 @@ function detectLang() {
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved === "zh" || saved === "en") return saved;
   } catch { /* localStorage unavailable */ }
-  return "en"; // English default fallback (CrazyGames); ?lang= / saved choice win
+  return "zh"; // Chinese default in the expedition edition (CrazyGames); ?lang= / saved choice win
 }
 
 let currentLang = detectLang();
@@ -714,6 +714,12 @@ export const CARD_ZH = {
     plus: "造成 <b>9</b> 点伤害。将弃牌堆顶的一张牌收回手牌。" },
   soundNeedle: { name: "破声针", text: "造成 <b>5</b> 点伤害。若敌人正在蓄势或预告重击，额外造成 <b>7</b> 点并施加 <b>1</b> 层黯淡。",
     plus: "造成 <b>7</b> 点伤害。若敌人正在蓄势或预告重击，额外造成 <b>9</b> 点并施加 <b>1</b> 层黯淡。" },
+  keeperMirror:{name:"双芯镜",text:"得 <b>3</b> 格挡。亮：灯火 +2。暗：本回合改从右侧入光。",plus:"得 <b>5</b> 格挡。亮：灯火 +2。暗：本回合改从右侧入光。"},
+  keeperPact:{name:"退潮契",text:"造成 <b>5</b> 伤害。暗：标记幸存敌人，≤40% 血可花 1 油招安；不可招安者改为额外 +2 盐蚀。",plus:"造成 <b>7</b> 伤害。暗：标记幸存敌人，≤40% 血可花 1 油招安；不可招安者改为额外 +2 盐蚀。"},
+  keeperSwing:{name:"逆摆",text:"得 <b>2</b> 格挡。亮：本回合已拨灯则返 1 油。暗：本回合可额外拨灯一次。",plus:"得 <b>4</b> 格挡。亮：本回合已拨灯则返 1 油。暗：本回合可额外拨灯一次。"},
+  expCircuit: { name: "接线灯芯", text: "本战通电。连续 3 张牌匹配明暗或类型：返 2 油，抽 1。每回合最多两次。" },
+  expFilm: { name: "薄灯片", text: "灯火 +1。消耗。" },
+  expLever: { name: "逆拨杆", text: "本回合从右边照亮手牌。消耗。" },
   reverseWick: { name: "倒转灯芯", text: "获得 <b>1</b> 点灯油。<b>倒转</b>手牌顺序。消耗。",
     plus: "获得 <b>1</b> 点灯油。抽 <b>1</b> 张牌。<b>倒转</b>手牌顺序。消耗。" },
   tideReverse: { name: "逆潮换向", text: "造成 <b>6</b> 点伤害。施加 <b>1</b> 层黯淡。<b>倒转</b>手牌顺序。",

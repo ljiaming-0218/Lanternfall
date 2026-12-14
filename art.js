@@ -269,3 +269,15 @@ export function creatureSvg(artKey, boss = false) {
 export function keeperArt() {
   return keeperSvg();
 }
+
+// Small vector portraits for the three selectable expedition keepers.
+export function keeperPortrait(id){
+ const set={
+  lamplighter:["#e5ba72","#6d452d","M17 76L21 51Q23 32 40 24Q56 29 61 51L67 76Z","M29 43Q39 32 51 43L48 59H33Z","M58 44V56M56 53H68L70 65H54Z"],
+  tidehunter:["#80ced0","#295665","M14 76L22 49L25 30L37 35L46 18L58 33L61 51L68 76Z","M28 45L40 37L54 45L50 57H32Z","M59 65L71 32M67 39L73 43M69 33L75 37"],
+  bellwright:["#cc9eb8","#523b58","M12 76L20 46L27 42Q25 17 42 17Q59 16 62 41L69 47L73 76Z","M26 42H57L52 59H31Z","M54 68H70M57 67L59 58Q63 54 66 58L67 67M62 70H65"]
+ };
+ const r=set[id];if(!r)return "";
+ const [edge,coat,body,mask,gear]=r;
+ return '<svg viewBox="0 0 82 82" aria-hidden="true"><circle cx="41" cy="41" r="36" fill="'+coat+'" fill-opacity=".4" stroke="'+edge+'" stroke-opacity=".6"/><path d="'+body+'" fill="'+coat+'" stroke="'+edge+'" stroke-width="2"/><path d="'+mask+'" fill="#091721" stroke="'+edge+'" stroke-width="1.4"/><path d="M35 48h3m7 0h3" stroke="'+edge+'" stroke-width="2" stroke-linecap="round"/><path d="'+gear+'" fill="none" stroke="'+edge+'" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+}

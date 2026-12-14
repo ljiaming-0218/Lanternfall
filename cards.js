@@ -7,6 +7,23 @@
 import { cardNameZh, cardTextZh, getLang, relicNameZh, relicTextZh } from "./i18n.js";
 
 export const CARD_LIBRARY = {
+  expCircuit: { name: "Circuit Wick", cost: 1, type: "power", rarity: "uncommon", icon: "wick", light: 0,
+    text: "Wire this battle. Match face or type across three cards: +2 Oil, draw 1. Twice per turn.", expeditionOnly: true, expWire: true },
+  expFilm: { name: "Wick Film", cost: 0, type: "skill", rarity: "uncommon", icon: "wick", light: 1,
+    text: "Gain <b>1</b> Light. Exhaust.", expeditionOnly: true, exhaust: true },
+  expLever: { name: "Reverse Lever", cost: 0, type: "skill", rarity: "uncommon", icon: "spiral", light: 0,
+    text: "Light comes from the right until end of turn. Exhaust.", expeditionOnly: true, expRight: true, exhaust: true },
+
+  keeperMirror: { name:"Twin-Wick Mirror",cost:1,type:"skill",rarity:"rare",icon:"wick",light:0,block:3,
+    text:"Gain <b>3</b> Block. Light face: +2 Light. Dark face: light from the right this turn.",
+    expeditionOnly:true,keeperMirror:true,plus:{block:5,text:"Gain <b>5</b> Block. Light face: +2 Light. Dark face: light from the right this turn."} },
+  keeperPact: { name:"Ebb Pact",cost:1,type:"attack",rarity:"rare",icon:"wave",light:0,dmg:5,
+    text:"Deal <b>5</b>. Dark face: mark a survivor. Recruit it at ≤40% HP for 1 Oil. Unrecruitable: +2 Brine.",
+    expeditionOnly:true,keeperPact:true,plus:{dmg:7,text:"Deal <b>7</b>. Dark face: mark a survivor. Recruit it at ≤40% HP for 1 Oil. Unrecruitable: +2 Brine."} },
+  keeperSwing: { name:"Counterweight",cost:0,type:"skill",rarity:"rare",icon:"spiral",light:0,block:2,
+    text:"Gain <b>2</b> Block. Light face: +1 Oil if you dialed this turn. Dark face: one extra dial this turn.",
+    expeditionOnly:true,keeperSwing:true,plus:{block:4,text:"Gain <b>4</b> Block. Light face: +1 Oil if you dialed this turn. Dark face: one extra dial this turn."} },
+
   // ---- starter deck ----
   lampStrike: { name: "Lamp Strike", cost: 1, type: "attack", rarity: "starter", icon: "flame", light: 2,
     text: "Deal <b>7</b> damage.", dmg: 7, plus: { dmg: 9, text: "Deal <b>9</b> damage." } },
@@ -370,6 +387,7 @@ export function needsTarget(card) {
 export function draftChoices(rng, count, eliteBonus = false) {
   const pool = [];
   for (const [id, def] of Object.entries(CARD_LIBRARY)) {
+    if (def.expeditionOnly) continue;
     if (def.rarity === "starter" || def.rarity === "junk") continue;
     const weight = def.rarity === "common" ? 10 : def.rarity === "uncommon" ? 6 : (eliteBonus ? 4 : 2);
     for (let i = 0; i < weight; i++) pool.push(id);
