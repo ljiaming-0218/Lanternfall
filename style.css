@@ -1373,3 +1373,9 @@ body.dragging-card { cursor: grabbing; }
 #map-lines .act-label{fill:rgba(245,185,66,.85);font-size:11px;font-weight:800;letter-spacing:2px}
 @media (max-height:540px){#map-board{height:calc(100dvh - 116px)}.map-node{width:26px;height:26px}.map-node.boss{width:34px;height:34px}.map-node small{display:none}}
 #map-lines line.cross{stroke:rgba(94,234,212,.28);stroke-dasharray:2 5}
+
+/* Mobile orientation: failure is visible and the portrait game stays usable. */
+#rotate-hint .rotate-actions{display:flex;gap:5px;flex-wrap:wrap;flex-shrink:0;max-width:100%}
+#rotate-hint #btn-rotate-dismiss{background:#14293a;color:#d8e7ef;border:1px solid #5a7783}
+#btn-exit-landscape[hidden]{display:none!important}
+@media(max-width:470px){#rotate-hint{flex-wrap:wrap}}

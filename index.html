@@ -64,6 +64,8 @@
   </div>
   <div id="hud-relics" title="Relics"></div>
   <nav id="hud-buttons">
+    <button id="btn-exit-landscape" type="button" hidden>Exit fullscreen</button>
+    <button id="btn-run-home" type="button" hidden>主菜单</button>
     <button id="btn-lang" type="button" title="Switch language / 切换语言" aria-label="Switch language / 切换语言"><span data-lang-opt="zh">中</span><span class="lang-sep">/</span><span data-lang-opt="en">EN</span></button>
     <button id="btn-deck" type="button">Deck <kbd>D</kbd></button>
     <button id="btn-map" type="button">Map <kbd>M</kbd></button>
@@ -92,9 +94,17 @@
       </div>
      </div>
      <div class="title-right">
-      <button id="btn-continue" class="big-btn hidden" type="button">Continue</button>
-      <div id="exp-title" class="expedition-entry"></div>
-      <button id="btn-start" class="big-btn" type="button">Begin the Descent</button>
+      <section class="mode-entry mode-exp" aria-labelledby="mode-exp-title">
+        <h2 id="mode-exp-title">Three Cabins Expedition</h2>
+        <p id="mode-exp-copy">Panoramic map · keeper traits · optional salvage</p>
+        <div id="exp-title" class="expedition-entry"></div>
+      </section>
+      <section class="mode-entry mode-classic" aria-labelledby="mode-classic-title">
+        <h2 id="mode-classic-title">Classic Descent</h2>
+        <p id="mode-classic-copy">Classic tower map · fixed starter deck · Deep Dive tiers</p>
+        <button id="btn-continue" class="big-btn hidden" type="button">Continue</button>
+        <button id="btn-start" class="big-btn" type="button">Begin the Descent</button>
+      </section>
       <div id="daily-panel">
         <button id="btn-daily" class="big-btn daily-btn" type="button">Daily Challenge — official run</button>
         <p id="daily-info"></p>
@@ -129,6 +139,7 @@
       <div id="battle-banner">Battle</div><div id="exp-battle-info" hidden aria-live="polite"></div>
       <div id="turn-banner">Your turn</div>
     </div>
+    <div id="exp-crew-actions" hidden></div>
     <div id="light-bar" data-tier="lit" title="Lantern Light: light cards kindle it, it decays by 2 each turn. LIT (4-7) attacks +1, BLAZING (8-10) attacks +2; DIM first Skill +3 Block.">
       <span id="light-label">LANTERN LIGHT</span>
       <div id="light-track">
@@ -220,7 +231,8 @@
 
 <div id="rotate-hint" class="hidden" role="note">
   <span id="rotate-hint-text">Turn your phone sideways for the full tower view — or keep playing here.</span>
-  <button id="btn-rotate-dismiss" type="button">Play anyway</button>
+  <div class="rotate-actions"><button id="btn-landscape" type="button">Fullscreen landscape</button>
+  <button id="btn-rotate-dismiss" type="button">Play anyway</button></div>
 </div>
 
 <div id="floaters" aria-hidden="true"></div>

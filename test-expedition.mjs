@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { newExpMap, availability, moveExp, freshExp, offers, expDeck, expOpening, stream, pollCard } from './expedition.js';
+import { newExpMap, availability, moveExp, freshExp, offers, randomExpFlex, expDeck, expOpening, stream, pollCard } from './expedition.js';
 import { cardDef, makeCard, makeRng, draftChoices } from './cards.js';
 import { newBattle, isDarkCard, expeditionPreview, startPlayerTurn, playCard, runEnemyTurn, drawCards } from './battle.js';
 import { spawnEnemy } from './enemies.js';
@@ -18,11 +18,11 @@ test("full graph has 3 cabins, each with 2/3/4 rooms",()=>{
   }
  }
 });
-test("pay once; denied moves are inert; third lane locked",()=>{
+test("pay once; denied moves are inert; backward routes are closed",()=>{
  const p={gold:14},e=freshExp();moveExp(G,e,p,"e1H","e1L1");
  assert.equal(moveExp(G,e,p,"e1L2","e1C3").reason,"gold");assert.equal(p.gold,14);assert.equal(e.masks[0],1);
  p.gold=15;assert(moveExp(G,e,p,"e1L2","e1C3").ok);assert.equal(p.gold,0);assert(moveExp(G,e,p,"e1L2","e1C3").ok);assert.equal(p.gold,0);
- assert.equal(moveExp(G,e,p,"e1H","e1R1").reason,"branches");
+ assert.equal(moveExp(G,e,p,"e1C3","e1L2").reason,"edge");
  assert(!availability(G,e,p,"e2H","e1U").ok);
 });
 test("1,000 seeds: deterministic offers, existing cards, 10-card decks, opening attack/block",()=>{
@@ -35,6 +35,17 @@ test("1,000 seeds: deterministic offers, existing cards, 10-card decks, opening 
    assert(h.some(c=>c.id==="lampStrike"));assert(h.some(c=>c.id==="tideGuard"));
   }
  }
+});
+test("auto-deal picks both archetypes without player input and replays from seed",()=>{
+ const picks=new Set(),archetypes=new Set();
+ for(let seed=1;seed<=1000;seed++){
+  const flex=randomExpFlex(seed),variants=offers(seed);
+  assert.deepEqual(flex,randomExpFlex(seed));
+  const i=variants.findIndex(v=>v.join(",")===flex.join(","));
+  assert(i>=0);archetypes.add(i);picks.add(flex.join(","));
+  assert.equal(expDeck(flex).length,10);
+ }
+ assert.equal(archetypes.size,2);assert(picks.size>=16);
 });
 test("pollution deterministically marks a physical basic card",()=>{
  const d=expDeck(offers(23)[0]);const m=pollCard(23,d);

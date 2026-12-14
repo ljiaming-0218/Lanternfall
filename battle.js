@@ -4,9 +4,9 @@
 // floating numbers, shakes and log lines. No DOM in here.
 
 import { cardDef, cardDisplayName, makeCard, shuffleInPlace } from "./cards.js";
-import { enemyDisplayName, intentHitDamage, moveDisplayLabel, rollIntent } from "./enemies.js";
+import { ENEMY_LIBRARY, enemyDisplayName, intentHitDamage, moveDisplayLabel, rollIntent } from "./enemies.js";
 import { t, getLang } from "./i18n.js";
-import { echoSuccessor, expOpening } from "./expedition.js";
+import { echoSuccessor, expOpening, keeperSpec } from "./expedition.js";
 const tx=(zh,en)=>getLang()==="zh"?zh:en;
 const note=(events,zh,en)=>events.push({kind:"status",text:tx(zh,en)});
 function echoMove(b,to){b.echo.uid=to;b.echo.wait=to===null;}
@@ -14,6 +14,7 @@ export function expeditionPreview(b,c){
  if(!c?.id)return "";
  const dark=isDarkCard(b,c),d=cardDef(c);
  const out=[];
+ if(b.keeper==="tidehunter"&&b.keeperGuardTurn!==b.turn&&dark&&d.type==="attack")out.push(tx("逐潮 · 打出获 3 格挡","Tidehunter · gain 3 Block"));
  if(b.echo?.uid===c.uid){
    if(!dark)out.push(tx("亮面净化回声","Light purifies the echo"));
    else {
@@ -55,9 +56,14 @@ export function newBattle(player, enemies, rng, opts = {}) {
     // expansion state
     nextOil: 0, thorns: 0, searingHood: 0, hoodUsed: false, noonBeacon: false,
     trenchEcho: 0, salineMist: 0, retainBlock: 0, refractNext: false,
+    keeper:keeperSpec(opts.keeper)?.id||null, keeperGuardTurn:0, keeperLitPlays:0, keeperExtraDial:0,
+    allowParley:opts.allowParley===true, companion:companionKind(opts.companion)?opts.companion:null,
+    companionUsed:false, recruited:false, pactMarks:new Set(),
+    habits:{bright:0,dark:0,guard:0}, counter:opts.counter&&enemies.length?{kind:opts.counter,uid:enemies[0].uid,used:false}:null,
     lightFromRight:false, expWire:false, expChain:{last:null,n:0,hits:0},
     echo: opts.echoUid == null ? null : {uid:opts.echoUid,wait:false,movedTurn:0,reward:false},
   };
+  if(battle.keeper==="lamplighter")battle.light=Math.min(battle.maxLight,battle.light+2);
   if(opts.expOpening)expOpening(battle.drawPile,rng);
   return battle;
 }
@@ -138,7 +144,7 @@ export function dialLimit(battle) {
   let n = battle.relics && battle.relics.includes("brassDial") ? 2 : 1;
   if (battle.dailyModifier === "doubleShift") n += 1; // daily: Shift twice
   if (battle.deep >= 3 && battle.turn === 1) n += 1; // Deep-3: free extra dial on turn 1
-  return n;
+  return n+(battle.keeperExtraDial||0);
 }
 
 /** Dial the lamp (free, 1/turn; Brass Dial 2): leftmost hand card -> right end. */
@@ -157,6 +163,10 @@ export function rotateHand(player, battle, events) {
     events.push({ kind: "info", text: t("logCompass", { name: cardDisplayName(left) }) });
   }
   events.push({ kind: "info", text: t("logDial") });
+  if(battle.keeper==="bellwright"&&battle.counters.dials%2===0){
+    battle.energy++;
+    note(events,"修钟匠 · 两次拨灯返还 1 油","Bellwright · two dials return 1 Oil");
+  }
   if (player) resolveCrossings(player, battle, before, events);
   return true;
 }
@@ -198,6 +208,7 @@ export function cardLightGain(card) {
 
 export function startPlayerTurn(player, battle, events) {
   battle.expChain={last:null,n:0,hits:0};
+  battle.keeperLitPlays=0;battle.keeperExtraDial=0;
   battle.lightFromRight=false;
   battle.block = Math.min(battle.retainBlock || 0, battle.block);
   battle.dimSkillUsed = false; battle.hoodUsed = false;
@@ -346,8 +357,15 @@ export function playCard(player, battle, card, target, events) {
   battle.hand.splice(idx, 1);
   battle.energy -= cost;
   battle.cardsPlayed++;
+  if(d.type==="attack"&&d.dmg)battle.habits[dark?"dark":"bright"]++;
+  else if(d.type==="skill"&&d.block>=3)battle.habits.guard++;
   const name = cardDisplayName(card);
   events.push({ kind: "play", text: t("logPlay", { name }) });
+
+  if(battle.keeper==="tidehunter"&&dark&&d.type==="attack"&&battle.keeperGuardTurn!==battle.turn){
+    battle.keeperGuardTurn=battle.turn;battle.block+=3;
+    events.push({kind:"block",who:"keeper",amount:3,text:tx("逐潮者 · 暗攻获得 3 格挡","Tidehunter · dark attack grants 3 Block")});
+  }
 
   const gain = cardLightGain(card);
   if (gain > 0 && battle.light < (battle.maxLight || 10)) {
@@ -571,10 +589,85 @@ export function playCard(player, battle, card, target, events) {
     if(q.n===3){q.hits++;q.n=0;q.last=null;battle.energy+=2;drawCards(battle,1,events);
       note(events,"电表倒转：+2 油，抽 1","Meter reversed: +2 Oil, draw 1");}
   }
+  if(d.keeperMirror){
+    if(dark){battle.lightFromRight=true;note(events,"双芯镜 · 改从右侧入光","Twin-Wick Mirror · light from the right");}
+    else{battle.light=Math.min(battle.maxLight,battle.light+2);note(events,"双芯镜 · 灯火 +2","Twin-Wick Mirror · +2 Light");}
+  }
+  if(d.keeperPact&&dark&&target?.hp>0){
+    if(battle.allowParley&&companionKind(target.id)&&!target.elite&&!target.boss){
+      battle.pactMarks.add(target.uid);note(events,"退潮契 · 残血招安变得更容易","Ebb Pact · makes this target easier to recruit");
+    }else{
+      target.brine+=2;note(events,"退潮契 · 额外盐蚀 +2","Ebb Pact · 2 extra Brine");
+    }
+  }
+  if(d.keeperSwing){
+    if(dark){battle.keeperExtraDial=1;battle.dialUsed=battle.dialCount>=dialLimit(battle);note(events,"逆摆 · 本回合额外拨灯一次","Counterweight · one extra dial this turn");}
+    else if(battle.dialCount>0){battle.energy++;note(events,"逆摆 · 已拨灯，返 1 油","Counterweight · dialed already: +1 Oil");}
+  }
+  if(battle.keeper==="lamplighter"&&!dark&&++battle.keeperLitPlays===2){
+    battle.light=Math.min(battle.maxLight,battle.light+1);note(events,"提灯人 · 两张亮牌，灯火 +1","Lamplighter · two light cards: +1 Light");
+  }
   checkWatch(battle, prevLight, events);
   resolveCrossings(player, battle, beforeDark, events);
   checkBattleEnd(player, battle, events);
   return true;
+}
+
+export function companionKind(id){
+ if(!id||!Object.hasOwn(ENEMY_LIBRARY,id)||ENEMY_LIBRARY[id].boss||ENEMY_LIBRARY[id].elite)return null;
+ if(["crab","glassPuffer","squid"].includes(id))return "guard";
+ if(["guppy","angler","lampThief"].includes(id))return "light";
+ return "brine";
+}
+export function parleyStatus(b,enemy){
+ if(!b.allowParley||!b.enemies.includes(enemy)||enemy?.hp<=0||enemy.boss||enemy.elite||!companionKind(enemy.id))
+  return {ok:false,available:false};
+ const pact=b.pactMarks.has(enemy.uid),limit=pact?40:25,cost=pact?1:2;
+ const wounded=enemy.hp*100<=enemy.maxHp*limit;
+ return {available:true,limit,cost,wounded,ok:wounded&&!b.recruited&&!b.busy&&!b.over&&b.energy>=cost};
+}
+export function parleyOffers(player,b,enemy){
+ const status=parleyStatus(b,enemy);
+ if(!status.available||!status.wounded||b.recruited||b.busy||b.over)return [];
+ const offers=[{id:"oil",cost:status.cost,ok:b.energy>=status.cost}];
+ const kind=companionKind(enemy.id);
+ if(kind==="guard")offers.push({id:"gold",cost:15,ok:player.gold>=15});
+ // Temporary resources have no real price if the fight is about to end.
+ if(b.enemies.some(e=>e!==enemy&&e.hp>0)){
+  if(kind==="light")offers.push({id:"light",cost:4,ok:b.light>=4});
+  if(kind==="brine")offers.push({id:"block",cost:7,ok:b.block>=7});
+ }
+ return offers;
+}
+export function recruitEnemy(player,b,enemy,events,pay="oil"){
+ const offer=parleyOffers(player,b,enemy).find(x=>x.id===pay&&x.ok);
+ if(!offer)return false;
+ if(pay==="oil")b.energy-=offer.cost;
+ else if(pay==="gold")player.gold-=offer.cost;
+ else if(pay==="light")b.light-=offer.cost;
+ else b.block-=offer.cost;
+ b.recruited=true;b.companion=enemy.id;b.companionUsed=true;
+ enemy.recruited=true;enemy.hp=0;
+ note(events,"招安 "+enemyDisplayName(enemy)+"：下一战起可以呼援","Recruited "+enemyDisplayName(enemy)+"; can assist starting next battle");
+ checkBattleEnd(player,b,events);
+ return true;
+}
+export function callCompanion(player,b,events){
+ const kind=companionKind(b.companion);
+ if(!kind||b.companionUsed||b.busy||b.over)return false;
+ const first=b.enemies.find(e=>e.hp>0);if(!first)return false;
+ b.companionUsed=true;
+ if(kind==="guard"){
+  b.block+=7;events.push({kind:"block",who:"keeper",amount:7,text:tx("呼援 · 获得 7 格挡","Assist · gain 7 Block")});
+ }else if(kind==="light"){
+  const prev=b.light,before=darkSnapshot(b);
+  b.light=Math.min(b.maxLight,b.light+2);drawCards(b,1,events);
+  note(events,"呼援 · 灯火 +2，抽 1","Assist · +2 Light and draw 1");
+  checkWatch(b,prev,events);resolveCrossings(player,b,before,events);checkBattleEnd(player,b,events);
+ }else{
+  first.brine+=4;note(events,"呼援 · 首个存活敌人盐蚀 +4","Assist · apply 4 Brine to the first living enemy");
+ }
+ return true;
 }
 
 export function checkBattleEnd(player, battle, events) {
@@ -612,6 +705,19 @@ export function runEnemyTurn(player, battle, events) {
 
   for (const enemy of battle.enemies) {
     if (enemy.hp <= 0) continue;
+    const counter=battle.counter;
+    const fires=counter&&!counter.used&&battle.turn===2&&counter.uid===enemy.uid;
+    if(fires){
+      counter.used=true;
+      if(counter.kind==="bright"){
+        battle.light=Math.max(0,battle.light-2);
+        note(events,"遮灯 · 灯火 −2","Shade · lose 2 Light");
+      }
+      if(counter.kind==="dark"){
+        enemy.brine=Math.max(0,enemy.brine-3);
+        note(events,"滤盐 · 先清至多 3 盐蚀","Filter · remove up to 3 Brine");
+      }
+    }
     if (enemy.brine > 0) {
       const tick = enemy.brine;
       enemy.hp = Math.max(0, enemy.hp - tick);
@@ -627,6 +733,10 @@ export function runEnemyTurn(player, battle, events) {
     const move = enemy.intent;
     if (move) {
       if (move.kind === "attack") {
+        if(fires&&counter.kind==="guard"){
+          const n=Math.min(3,battle.block);battle.block-=n;
+          note(events,"破壳 · 先削 "+n+" 格挡","Crack · remove "+n+" Block first");
+        }
         const hits = move.hits || 1;
         for (let h = 0; h < hits && player.hp > 0; h++) {
           damageKeeper(player, battle, intentHitDamage(enemy, battle.light), events, `${enemyDisplayName(enemy)} (${moveDisplayLabel(move.label)})`);
