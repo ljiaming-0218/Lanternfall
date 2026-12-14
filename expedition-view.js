@@ -1,3 +1,4 @@
+import { gamePoint } from "./orientation.js";
 // Topology-preserving projection, shared by the bundle and module build.
 // Three embedded chambers with explicit one-way connectors, not decorative edges.
 export const EXP_VIEW={width:1180,height:492};
@@ -79,7 +80,12 @@ export function bindExpCamera(board,world,tools,current){
   const observer=new ResizeObserver(resize);observer.observe(board);
   board.expDispose=()=>observer.disconnect();
  }
- const pos=e=>{const r=board.getBoundingClientRect();return {x:e.clientX-r.left,y:e.clientY-r.top};};
+ const pos=e=>{
+  const r=board.getBoundingClientRect(),doc=board.ownerDocument;
+  if(doc?.documentElement.dataset.sideways!=="1")return {x:e.clientX-r.left,y:e.clientY-r.top};
+  const a=gamePoint(doc,e.clientX,e.clientY),b=gamePoint(doc,r.right,r.top);
+  return {x:a.x-b.x,y:a.y-b.y};
+ };
  const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
  board.addEventListener("wheel",e=>{
   if(e.ctrlKey||e.deltaY!==0){e.preventDefault();const p=pos(e);cam.zoom(Math.exp(-Math.max(-150,Math.min(150,e.deltaY))*.003),p.x,p.y);render();}

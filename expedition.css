@@ -117,3 +117,38 @@
 #exp-parley{display:flex;flex-wrap:wrap;gap:8px;text-align:left}
 #exp-parley p{flex-basis:100%;margin:4px 0;color:#dbecf2}
 #exp-parley button{min-height:40px}
+
+/* Mobile compatibility: keep gameplay effects distinct from decorative FX. */
+html[data-light-mode="1"] #sea { display: none; }
+html[data-light-mode="1"] body { background: #071b2d; }
+html[data-light-mode="1"] *, html[data-light-mode="1"] *::before,
+html[data-light-mode="1"] *::after {
+  animation-duration: .01ms !important; animation-iteration-count: 1 !important;
+  transition-duration: .01ms !important; backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+/* The rotated body becomes the containing block for fixed overlays. */
+html[data-sideways="1"] { overflow: hidden; background: #071b2d; }
+html[data-sideways="1"] body {
+  position: fixed; top: 0; left: 100vw; width: 100vh; width: 100dvh;
+  height: 100vw; min-height: 0; margin: 0; transform: rotate(90deg);
+  transform-origin: top left; overflow: hidden;
+}
+html[data-sideways="1"] #hud { padding: 4px 8px; gap: 6px; }
+html[data-sideways="1"] #hud-buttons { flex-wrap: wrap; gap: 4px; }
+html[data-sideways="1"] #hud-buttons button { padding: 4px 7px; min-height: 32px; }
+html[data-sideways="1"] :is(#game-subtitle,#hud-seed,#hud-buttons kbd,.title-lamp,.howto,.keys-line) { display: none; }
+html[data-sideways="1"] .screen { padding: 6px 10px; overflow-y: auto; justify-content: safe center; }
+html[data-sideways="1"] .title-card { grid-template-columns: 1fr 1fr; gap: 12px; padding: 10px 14px; }
+html[data-sideways="1"] .title-card h1 { font-size: 28px; }
+html[data-sideways="1"] #screen-battle { justify-content: flex-start; }
+html[data-sideways="1"] #arena { min-height: 94px; }
+html[data-sideways="1"] :is(#keeper-art,.enemy) svg { max-height: 54px; }
+html[data-sideways="1"] #hand-row { padding-bottom: 3px; margin-top: 0; }
+html[data-sideways="1"] #hand { min-height: 0; padding: 4px 0; }
+html[data-sideways="1"] #hand .card:not(.touch-preview) { height: 106px; }
+html[data-sideways="1"] #hand .card.touch-preview { max-height: 75vw; overflow: auto; }
+html[data-sideways="1"] :is(.overlay-box,.card-zoom-box) { max-height: 95vw; }
+html[data-sideways="1"] .exp-chart { height: clamp(174px, calc(100vw - 143px), 275px); }
+html[data-sideways="1"] #map-board { height: clamp(175px, calc(100vw - 108px), 300px); }
+html[data-sideways="1"] .exp-role-choices { grid-template-columns: repeat(3,minmax(0,1fr)); }

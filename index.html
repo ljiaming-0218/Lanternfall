@@ -238,6 +238,16 @@
 <div id="floaters" aria-hidden="true"></div>
 <div id="toast" class="hidden"></div>
 
+<aside id="boot-help" hidden role="status" style="position:fixed;z-index:9999;inset:auto 12px 12px;padding:14px;background:#102b40;border:1px solid #6091a0;border-radius:10px;color:#fff">
+  游戏没能启动。请从右上角菜单选择「在浏览器打开」，或复制本页链接到 Chrome。
+</aside>
 <script type="module" src="main.js"></script>
+<script>
+window.setTimeout(function () {
+  if (document.documentElement.getAttribute("data-booted") !== "1")
+    document.getElementById("boot-help").hidden = false;
+}, 6500);
+</script>
+<noscript><p>请在支持 JavaScript 的浏览器中打开游戏。</p></noscript>
 </body>
 </html>

@@ -17,7 +17,7 @@ import { EXP_VERSION, CABINS, EXP_KEEPERS, keeperSpec, randomExpFlex, expDeck, n
 
 import { EXP_VIEW, expLayout, bindExpCamera } from "./expedition-view.js";
 
-import { installOrientation } from "./orientation.js";
+import { gamePoint, installOrientation } from "./orientation.js";
 
 const $ = (id) => document.getElementById(id);
 const GOLD_CAP = 120;
@@ -430,7 +430,7 @@ function returnRunHome(){
 }
 function expTitle(){
  const wrap=$("exp-title");if(!wrap)return;
- wrap.replaceChildren();const saved=loadRunSave(EXP_KEY);
+ wrap.innerHTML="";const saved=loadRunSave(EXP_KEY);
  if(saved){
   const current=saved.floors?.flat().find(n=>n.id===saved.currentRoomId),d=current?.cabin??1;
   const role=keeperSpec(saved.exp?.keeper);
@@ -447,7 +447,7 @@ const expIcons={hub:"✦",gate:"⊡",exit:"◆",battle:"×",elite:"♦",repair:"
 function renderExpMap(){
  const e=state.exp,node=state.map.nodes.get(state.currentRoomId),c=node.cabin,root=$("exp-root");
  root.children[1]?.expDispose?.();
- root.replaceChildren();root.hidden=false;$("classic-map").hidden=true;
+ root.innerHTML="";root.hidden=false;$("classic-map").hidden=true;
  const incident=applyRouteIncidents(state.map,e,state.seed,node.id);
  const {points,chambers,edges}=expLayout(state.map);
  const trail=new Set(e.trail||[]);
@@ -955,7 +955,7 @@ function allyEffect(id){
 }
 function renderCrewActions(b){
  const bar=$("exp-crew-actions");
- bar.replaceChildren();
+ bar.innerHTML="";
  bar.hidden=!state.exp||(!b.allowParley&&!b.companion);
  if(bar.hidden)return;
  if(b.companion)expButton(bar,expT("呼援：","Call ")+allyName(b.companion)+" · "+allyEffect(b.companion),()=>{
@@ -1181,11 +1181,13 @@ function attachCardDrag(el, card) {
     if (!b || b.busy || b.over || state.burnMode) return;
     if (effectiveCost(b, card) > b.energy) return;
     if (ev.pointerType === "mouse" && ev.button !== 0) return;
-    const startX = ev.clientX, startY = ev.clientY;
-    const handTop = $("hand").getBoundingClientRect().top;
+    const start = gamePoint(document,ev.clientX,ev.clientY);
+    const handRect=$("hand").getBoundingClientRect();
+    const handTop=gamePoint(document,handRect.right,handRect.top).y;
     let dragging = false, hoverEnemy = null;
     const move = (e) => {
-      const dx = e.clientX - startX, dy = e.clientY - startY;
+      const pos=gamePoint(document,e.clientX,e.clientY);
+      const dx=pos.x-start.x, dy=pos.y-start.y;
       if (!dragging && Math.hypot(dx, dy) < 14) return;
       if (!dragging) {
         dragging = true;
@@ -1234,7 +1236,7 @@ function attachCardDrag(el, card) {
         if (enemy) { state.selectedCard = card; playSelectedOn(enemy); return; }
         renderBattle(); return; // dropped elsewhere: snap back
       }
-      if (e.clientY < handTop - 24) { state.selectedCard = null; playSelectedOn(null, card); return; }
+      if (gamePoint(document,e.clientX,e.clientY).y < handTop - 24) { state.selectedCard = null; playSelectedOn(null, card); return; }
       renderBattle();
     };
     window.addEventListener("pointermove", move);
@@ -1392,6 +1394,7 @@ function floatNumber(event) {
     anchor.classList.add("hit");
   }
   const rect = anchor.getBoundingClientRect();
+  const center=gamePoint(document,rect.left+rect.width/2,rect.top+rect.height/2);
   const el = document.createElement("div");
   el.className = "floater " + (event.bonus ? "bonus"
     : event.kind === "hurt" ? "hurt" : event.kind === "heal" ? "heal"
@@ -1400,8 +1403,8 @@ function floatNumber(event) {
   el.textContent = event.kind === "light" || event.kind === "burn" ? t("floaterLight", { n: event.amount })
     : (event.kind === "heal" || event.kind === "block" ? "+" : "-") + event.amount
       + (event.bonus ? ` (+${event.bonus})` : "");
-  el.style.left = `${rect.left + rect.width / 2 + (Math.random() * 50 - 25)}px`;
-  el.style.top = `${rect.top + rect.height * 0.32}px`;
+  el.style.left = `${center.x + (Math.random() * 50 - 25)}px`;
+  el.style.top = `${center.y}px`;
   $("floaters").appendChild(el);
   setTimeout(() => el.remove(), 1150);
 }
@@ -2384,14 +2387,14 @@ $("btn-lang").addEventListener("click", () => {
 const updateRotateHint=installOrientation(window,document,(kind)=>{
  const zh=getLang()==="zh";
  const copy={
-  button:zh?"横屏全屏":"Fullscreen landscape",
+  button:zh?"横屏模式":"Landscape mode",
   exit:zh?"退出全屏":"Exit fullscreen",
-  hint:zh?"横过来可展开游戏。也可尝试横屏全屏。":"Turn your phone sideways to expand the game, or try fullscreen landscape.",
-  fallback:zh?"浏览器没允许网页强制横屏。请用 Chrome／Edge 打开，开启手机自动旋转，再把手机横过来；也可以继续竖屏玩。":"This browser did not allow landscape lock. Open in Chrome or Edge, enable device auto-rotate, then turn the phone, or keep playing in portrait."
+  restore:zh?"退出横屏":"Exit landscape",
+  hint:zh?"锁不了横屏时，游戏会在网页内转 90°，不需要打开自动旋转。":"When the browser cannot lock landscape, the game rotates inside the page instead."
  };
  return copy[kind];
 });
-makeBubbles();
+if(document.documentElement.dataset.lightMode!=="1")makeBubbles();
 loadMeta();
 state.deepPick = Math.min(meta.deepUnlocked, 5);
 applyStaticI18n();
@@ -2400,7 +2403,8 @@ newRun(20261213);
 const scene = new URLSearchParams(window.location.search).get("scene");
 if (scene) { state.sceneMode = scene !== "tutorial"; setupScene(scene); }
 else { showScreen("title"); renderTitle(); }
+document.documentElement.dataset.booted="1";
 
 /* First gesture unlocks Web Audio + starts the deep-sea ambience. */
-for (const ev of ["pointerdown", "keydown", "touchstart"])
+if(document.documentElement.dataset.lightMode!=="1")for (const ev of ["pointerdown", "keydown", "touchstart"])
   document.addEventListener(ev, () => unlockAudio(), { once: true, passive: true });

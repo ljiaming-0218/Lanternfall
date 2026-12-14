@@ -166,7 +166,7 @@ export function tacticCounter(rows){
 export function applyRouteIncidents(map,exp,seed,current){
  const table=exp.incidents??={};
  const node=map.nodes.get(current);
- if(node&&/^[e][123][LCR]1$/.test(current)&&!Object.hasOwn(table,node.cabin)){
+ if(node&&/^[e][123][LCR]1$/.test(current)&&!Object.prototype.hasOwnProperty.call(table,node.cabin)){
   table[node.cabin]=stream(seed,"breach-"+current)()<.42?{source:current}:null;
  }
  for(const incident of Object.values(table)){
