@@ -10,12 +10,12 @@ import { ROOM_TYPES, actOf, generateMap, reachableRooms, roomBlurb, roomLabel } 
 import { getLang, setLang, t } from "./i18n.js";
 import { burnCard, cardLightGain, checkBattleEnd, dialLimit, effectiveCost, healKeeper,
   isDarkCard, lightBonus, lightTier, litCount, newBattle, playCard,
-  previewDamage, companionKind, parleyStatus, parleyOffers, recruitEnemy, callCompanion, rotateHand, runEnemyTurn, startPlayerTurn, expeditionPreview } from "./battle.js";
+  previewDamage, companionKind, parleyStatus, parleyOffers, recruitEnemy, callCompanion, ramPreview, ramCompanion, rotateHand, runEnemyTurn, startPlayerTurn, expeditionPreview } from "./battle.js";
 import { creatureSvg, iconSvg, keeperArt, keeperPortrait } from "./art.js";
 import { setLightTier, setSoundEnabled, sfx, unlockAudio } from "./audio.js";
-import { EXP_VERSION, CABINS, EXP_KEEPERS, keeperSpec, randomExpFlex, expDeck, newExpMap, applyTideRoutes, applyRouteIncidents, rememberTactics, tacticCounter, freshExp, stream, availability, moveExp, pollCard } from "./expedition.js";
+import { EXP_VERSION, CABINS, EXP_KEEPERS, keeperSpec, randomExpFlex, expDeck, newExpMap, applyTideRoutes, applyFloodRoutes, airReserve, AIR_MAX, applyRouteIncidents, applyGuideRoute, rememberTactics, tacticCounter, freshExp, stream, availability, moveExp, pollCard, salvageValue, recoverSalvage, carriedSalvage, extractionOffer, expeditionOutcome, haulCargo, pullWinch, canLeaveWinch, leaveWinch } from "./expedition.js";
 
-import { EXP_VIEW, expLayout, bindExpCamera } from "./expedition-view.js";
+import { EXP_VIEW, DIVE_VIEW, expLayout, diveLayout, bindExpCamera } from "./expedition-view.js";
 
 import { gamePoint, installOrientation } from "./orientation.js";
 
@@ -40,10 +40,24 @@ const state = {
 };
 
 /* ------------------------------------------------------- meta + save (P0) */
-const META_KEY = "lanternfall-meta-v1";
-const RUN_KEY = "lanternfall-run-v1";
-const EXP_KEY = "lanternfall-threecabins-expedition-v1";
-const DAILY_KEY = "lanternfall-daily-v1";
+const winchTrial = new URLSearchParams(window.location.search).get("scene")==="winch";
+const guideTrial = new URLSearchParams(window.location.search).get("scene")==="guide";
+const testScene = new URLSearchParams(window.location.search).get("scene");
+const slot = key => ["flood","atlas","ram","crew","stance-light","stance-tide"].includes(testScene) ? testScene+"-sample:"+key : winchTrial ? "winch-sample:"+key : guideTrial ? "guide-sample:"+key : key;
+const META_KEY = slot("lanternfall-meta-v1");
+const RUN_KEY = slot("lanternfall-run-v1");
+const EXP_KEY = slot("lanternfall-threecabins-expedition-v1");
+const DAILY_KEY = slot("lanternfall-daily-v1");
+const EXTRACTION_KEY = slot("lanternfall-extraction-record-v1");
+function extractionRecord() {
+ try{return JSON.parse(localStorage.getItem(EXTRACTION_KEY))||{best:0,last:null};}
+ catch{return {best:0,last:null};}
+}
+function recordExtraction(result) {
+ const previous=extractionRecord();
+ const best=Math.max(Number(previous.best)||0,result.secured);
+ try{localStorage.setItem(EXTRACTION_KEY,JSON.stringify({best,last:result}));}catch{}
+}
 const runKey=()=>state.exp?EXP_KEY:RUN_KEY;
 /** Daily modifiers rotate by UTC day number (see dailyInfoFor). */
 const DAILY_MODIFIERS = ["dimStart", "doubleShift", "extraElite",
@@ -225,6 +239,8 @@ function continueRun(key = RUN_KEY) {
   if (!save) return;
   classicMapView = "full";
   state.exp=save.exp||null;
+  if(state.exp&&!Array.isArray(state.exp.salvage))
+    state.exp.salvage=(state.exp.seals||[false,false,false]).map((cleared,i)=>cleared?i+1:0);
   if(state.exp&&(state.exp.version!==EXP_VERSION||!Array.isArray(save.expEdges))){toast(expT("远征存档版本不支持","Unsupported expedition save"));return;}
   state.seed = save.seed;
   state.rng = makeRng(save.seed);
@@ -252,6 +268,7 @@ function continueRun(key = RUN_KEY) {
         && Array.isArray(n.next) && ROOM_TYPES[n.type]));
   if(state.exp){
     state.map=applyTideRoutes({floors:save.floors,nodes:new Map(save.floors.flat().map(n=>[n.id,n])),edges:save.expEdges,expVersion:EXP_VERSION},save.seed);
+    if(state.exp.floodline)applyFloodRoutes(state.map,save.seed);
     state.currentRoomId=save.currentRoomId;state.visited=new Set(save.visited);
   } else if (floorsOk) {
     state.map = { floors: save.floors,
@@ -297,7 +314,7 @@ function continueRun(key = RUN_KEY) {
 function newRun(seed, deep = 0, opts = {}) {
   classicMapView = "full";
   state.seed = seed;
-  state.exp=opts.exp?{...freshExp(),keeper:keeperSpec(opts.keeper)?.id||null,ally:null,roleKit:1}:null;
+  state.exp=opts.exp?{...freshExp(),salvage:[0,0,0],keeper:keeperSpec(opts.keeper)?.id||null,ally:null,roleKit:1}:null;
   state.deep = deep;
   state.daily = opts.daily || null;
   state.dailyResult = null;
@@ -316,6 +333,7 @@ function newRun(seed, deep = 0, opts = {}) {
   };
   if(opts.exp)state.player.deck=expDeck(opts.exp,state.exp.keeper);
   state.map = opts.exp?newExpMap(seed):generateMap(state.rng);
+  if(state.exp&&opts.floodline){state.exp.floodline=true;state.exp.air=AIR_MAX;applyFloodRoutes(state.map,seed);}
   if (deep >= 2 || mod === "extraElite") { // one extra Elite on floor 4
     const row = state.map.floors[4];
     if (!row.some((n) => n.type === "elite")) row[0].type = "elite";
@@ -424,7 +442,7 @@ function startExpWith(keeper){
  const params=new URLSearchParams(window.location.search),specified=Number(params.get("seed"));
  const seed=Number.isInteger(specified)&&specified>0&&specified<=4294967295?specified:Math.floor(Math.random()*900000)+100000;
  closeOverlay();
- newRun(seed,0,{exp:randomExpFlex(seed),keeper});meta.stats.runs++;saveMeta();renderMap();
+ newRun(seed,0,{exp:randomExpFlex(seed),keeper,floodline:true});meta.stats.runs++;saveMeta();renderMap();
  toast(expT("已随机发放起始牌组","Random starting deck dealt"));
 }
 function returnRunHome(){
@@ -445,44 +463,90 @@ function expTitle(){
    expButton($("exp-confirm"),expT("确认新开","Confirm new run"),openExpStart,false,"big-btn");
   },false,"exp-title-secondary");
  }else expButton(wrap,expT("开始三舱远征","Start Three Cabins"),openExpStart,false,"big-btn");
+ const record=extractionRecord();
+ if(record.last){
+  const summary=document.createElement("span");summary.className="exp-record";
+  summary.textContent=expT("上次带回 "+record.last.secured+" · 最佳 "+record.best,"Last secured "+record.last.secured+" · Best "+record.best);
+  wrap.appendChild(summary);
+ }
 }
 const expLane=branch=>branch==="L"?expT("维修","Repair"):branch==="C"?expT("构筑","Build"):expT("夺宝","Raid");
 const expIcons={hub:"✦",gate:"⊡",exit:"◆",battle:"×",elite:"♦",repair:"+",clinic:"+",air:"+",rest:"+",relic:"✧",circuit:"ϟ",tune:"◇",lamp:"☼",forge:"⚒",mystery:"?",meme:"?"};
 function renderExpMap(){
  const e=state.exp,node=state.map.nodes.get(state.currentRoomId),c=node.cabin,root=$("exp-root");
- root.children[1]?.expDispose?.();
- root.innerHTML="";root.hidden=false;$("classic-map").hidden=true;
- const incident=applyRouteIncidents(state.map,e,state.seed,node.id);
- const {points,chambers,edges}=expLayout(state.map);
+ root.querySelector(".exp-chart")?.expDispose?.();
+ root.innerHTML="";root.hidden=false;root.classList.toggle("exp-logbook",Boolean(e.floodline));$("classic-map").hidden=true;
+ const incident=e.floodline?null:applyRouteIncidents(state.map,e,state.seed,node.id);
+ applyGuideRoute(state.map,e,node.id);
+ const view=e.floodline?DIVE_VIEW:EXP_VIEW;
+ const {points,chambers,edges}=e.floodline?diveLayout(state.map):expLayout(state.map);
  const trail=new Set(e.trail||[]);
  const ac=n=>availability(state.map,e,state.player,node.id,n.id);
  const toolbar=document.createElement("div");toolbar.className="exp-chart-toolbar";root.appendChild(toolbar);
- const title=document.createElement("div");title.className="exp-chart-title";
- title.textContent=expT("三舱远征 · 下沉航图","Three Cabins · Descent Chart");toolbar.appendChild(title);
+ const intro=document.createElement("div");intro.className="exp-chart-heading";
+ const overline=document.createElement("span");overline.textContent=expT("三舱远征","THREE CABINS");if(!e.floodline)intro.appendChild(overline);
+ const title=document.createElement("h2");title.className="exp-chart-title";
+ title.textContent=e.floodline?expT("沉塔潜航","Floodline chart"):expT("沉塔航图","Dive chart");intro.appendChild(title);toolbar.appendChild(intro);
+ const cargo=document.createElement("span");cargo.className="exp-cargo-chip";
+ cargo.textContent=expT("未入库 ","Unsecured ")+carriedSalvage(e);toolbar.appendChild(cargo);
+ if(e.floodline){
+  const air=document.createElement("span");air.className="exp-air"+(airReserve(e)<2?" low":"");
+  air.textContent=expT("氧气 ","Oxygen ")+airReserve(e)+"/"+AIR_MAX;toolbar.appendChild(air);
+ }
  const controls=document.createElement("div");controls.className="exp-chart-actions";toolbar.appendChild(controls);
  const control=(text,desc)=>{const b=expButton(controls,text,()=>{},false,"exp-chart-control");b.title=desc;b.setAttribute("aria-label",desc);return b;};
  const buttons={minus:control("−",expT("缩小","Zoom out")),plus:control("+",expT("放大","Zoom in")),
   reset:control(expT("全图","Fit"),expT("显示三舱全图","Fit all three cabins")),
   focus:control(expT("定位","Locate"),expT("定位当前位置","Locate current room"))};
  const board=document.createElement("div");board.className="exp-chart";root.appendChild(board);
+ const log=e.floodline?document.createElement("aside"):null;
+ if(log){
+  log.className="exp-dive-log";root.appendChild(log);
+  const heading=document.createElement("h3");heading.textContent=expT("潜航日志","Dive log");log.appendChild(heading);
+ }
+ const side=el=>log?log.appendChild(el):root.insertBefore(el,board);
  const world=document.createElement("div");world.className="exp-chart-world";board.appendChild(world);
  const NS="http://www.w3.org/2000/svg";
  const shape=(parent,name,attrs)=>{const tag=document.createElementNS(NS,name);for(const [k,v] of Object.entries(attrs))tag.setAttribute(k,v);parent.appendChild(tag);return tag;};
- const svg=shape(world,"svg",{viewBox:"0 0 "+EXP_VIEW.width+" "+EXP_VIEW.height,"aria-hidden":"true"});
+ const svg=shape(world,"svg",{viewBox:"0 0 "+view.width+" "+view.height,"aria-hidden":"true"});
+ if(e.floodline){
+  for(const [i,ch] of chambers.entries()){
+   if(i===c-1)shape(svg,"rect",{x:0,y:ch.y-39,width:view.width,height:192,class:"exp-dive-active-band"});
+   if(i)shape(svg,"path",{d:`M 0 ${ch.y-38} H ${view.width}`,class:"exp-dive-divider"});
+   const label=document.createElement("div");label.className="exp-dive-depth"+(i+1===c?" here":"");
+   label.style.top=(ch.y+50)+"px";
+   const depth=document.createElement("small");depth.textContent=["040 m","120 m","260 m"][i];
+   label.append(depth,CABINS[i].name[getLang()]);world.appendChild(label);
+  }
+  const compass=document.createElement("span");compass.className="exp-dive-compass";compass.setAttribute("aria-hidden","true");compass.textContent="✥";world.appendChild(compass);
+ }else{
+ const defs=shape(svg,"defs",{});
+ for(const [i,col] of ["#355849","#23454c","#423845"].entries()){
+  const g=shape(defs,"linearGradient",{id:"ch-depth-"+i,x1:"0",y1:"0",x2:".22",y2:"1"});
+  shape(g,"stop",{offset:"0","stop-color":col,"stop-opacity":".7"});shape(g,"stop",{offset:"1","stop-color":"#101a20","stop-opacity":".65"});
+ }
+ const hulls=[
+  "M-175 -61 Q-158 -87 -111 -94 L-79 -124 H64 L85 -103 H112 Q130 -100 138 -76 L150 -17 L130 70 Q121 98 88 112 L-59 120 Q-123 110 -154 61 Z",
+  "M-174 -65 L-140 -95 L-98 -100 L-70 -116 H81 L104 -93 L132 -85 Q144 -78 144 -59 V66 L110 82 L102 113 H-99 L-134 88 L-165 81 L-174 38 Z",
+  "M-175 -58 L-128 -106 L-68 -121 L-7 -116 L54 -130 L114 -114 L146 -73 L150 -21 L128 18 L141 49 L103 103 L37 122 L-47 113 L-103 127 L-145 89 Z"];
  chambers.forEach(({x,y},i)=>{
-  shape(svg,"ellipse",{cx:x-22,cy:y,rx:162,ry:129,class:"exp-basin "+(i+1===c?"exp-basin-now":"")});
-  shape(svg,"ellipse",{cx:x-22,cy:y,rx:151,ry:120,class:"exp-basin-inner"});
+  const group=shape(svg,"g",{transform:"translate("+x+" "+y+")",class:"exp-hull-group"+(i+1===c?" here":"")});
+  for(const k of [1.17,1.1,1.045])shape(group,"path",{d:hulls[i],transform:"scale("+k+")",class:"exp-contour"});
+  shape(group,"path",{d:hulls[i],fill:"url(#ch-depth-"+i+")",class:"exp-hull"});
+  shape(group,"path",{d:i===0?"M-150 52h25m-27 9h32m189-144h19m-19 8h25m-66 171h79":i===1?"M-160 78h69v13h29m140-165h53m-33 10h35m-41 141h20": "M-133 -78l17 -15m-12 23l23 -19m181 181l23 -14m-53 27l25 -8",class:"exp-hull-etch"});
   const n=document.createElement("div");n.className="exp-basin-label"+(i+1===c?" now":"");
-  n.style.left=(x-142)+"px";n.style.top=(y-140)+"px";
-  n.textContent=(i+1<c?"✓ ":"0"+(i+1)+" / ")+(CABINS[i].name[getLang()]||CABINS[i].name.en);world.appendChild(n);
+  n.style.left=(x-145)+"px";n.style.top=(y-136)+"px";
+  const depth=document.createElement("small");depth.textContent=["– 040 m","– 120 m","– 260 m"][i];n.appendChild(depth);
+  n.append(CABINS[i].name[getLang()]||CABINS[i].name.en);world.appendChild(n);
  });
+ }
  for(const edge of [...edges].sort((a,b)=>Number(!!a.transition)-Number(!!b.transition))){
   const a=state.map.nodes.get(edge.from),b=state.map.nodes.get(edge.to);
   const live=!edge.closed&&((a.id===node.id&&ac(b).ok)||(edge.both&&b.id===node.id&&ac(a).ok));
   const path=shape(svg,"path",{d:edge.path,class:"exp-route"+(live?" live":"")+
-   (edge.gold?" shortcut":"")+(edge.pivot?" pivot":"")+(edge.closed?" sealed":"")+(edge.incident?" emergency":"")+(edge.transition?" descent":"")+(edge.reverse?" loopback":"")+
-   (trail.has(edge.from+">"+edge.to)?" traveled":"")});
-  if(!edge.both&&path.getTotalLength&&!edge.closed){
+   (edge.gold?" shortcut":"")+(edge.pivot?" pivot":"")+(edge.closed?" sealed":"")+(edge.incident?" emergency":"")+(edge.transition?" descent":"")+(edge.guide?" guide":"")+(edge.shaft||edge.bypass?" shaft":"")+(edge.ring?" ring":"")+(edge.reverse?" loopback":"")+
+   (trail.has(edge.from+">"+edge.to)||edge.both&&trail.has(edge.to+">"+edge.from)?" traveled":"")});
+  if((live||edge.transition)&&!edge.both&&path.getTotalLength&&!edge.closed){
    const l=path.getTotalLength(),p=path.getPointAtLength(l*.55),q=path.getPointAtLength(l*.55+1);
    const yaw=Math.atan2(q.y-p.y,q.x-p.x)*180/Math.PI;
    shape(svg,"path",{d:"M-3,-3 L1,0 L-3,3",transform:"translate("+p.x+","+p.y+") rotate("+yaw+")",
@@ -493,10 +557,15 @@ function renderExpMap(){
  for(const n of state.map.nodes.values()){
   const a=ac(n),is=n.id===node.id,done=state.visited.has(n.id),p=points.get(n.id),name=expName(n);
   const toll=a.ok&&a.edge.gold&&!e.paid.includes(node.id+">"+n.id);
-  const label=name+(toll?" · "+a.edge.gold+" ◉":"");
+  const travel=a.cost?expT(" · "+a.cost+" 氧"," · "+a.cost+" O₂"):"";
+  const loot=salvageValue(n,e);
+  const estimate=n.branch==="R"&&n.terminal&&!Number.isInteger(e.haulByCabin?.[n.cabin-1]);
+  const label=name+travel+(toll?" · "+a.edge.gold+" ◉":"")+(n.haulJob?expT(" · 拉索或清场"," · Winch or fight"):
+   estimate?expT(" · 打捞 "+(2*n.cabin)+"–"+(4*n.cabin)," · Salvage "+(2*n.cabin)+"–"+(4*n.cabin)):
+   loot?expT(" · 打捞 "+loot," · Salvage "+loot):"");
   const b=expButton(world,"",()=>enterRoom(n),!a.ok,"exp-pin"+(a.ok?" ready":"")+(is?" is-current":"")+(done?" done":"")+
    (n.branch?" lane-"+n.branch:" main")+" kind-"+n.expKind);
-  b.dataset.expRoom=n.id;b.style.left=p.x+"px";b.style.top=p.y+"px";
+  b.dataset.expRoom=n.id;b.dataset.cabin=n.cabin;b.style.left=p.x+"px";b.style.top=p.y+"px";
   b.setAttribute("aria-label",label);if(is)b.setAttribute("aria-current","location");
   const edge=state.map.edges.find(edge=>edge.from===node.id&&edge.to===n.id&&!edge.closed);
   b.title=label+(edge?.pivot?expT(" · 岔路"," · Junction"):"")+(n.branch?" · "+expLane(n.branch):"")+
@@ -504,42 +573,126 @@ function renderExpMap(){
   const icon=document.createElement("span");icon.className="exp-pin-icon";icon.textContent=expIcons[n.expKind]||"·";b.appendChild(icon);
   const text=document.createElement("span");text.className="exp-pin-label";text.textContent=label;b.appendChild(text);
  }
- const status=document.createElement("div");status.className="exp-chart-status";root.appendChild(status);
+ const status=document.createElement("div");status.className="exp-chart-status";side(status);
  const current=document.createElement("span");
  const role=keeperSpec(e.keeper);
  current.textContent=(role?role.name[getLang()]+" · ":"")+expT("当前位置：","You are here: ")+expName(node)+
   (e.seals[c-1]?expT(" · 已取钥匙"," · key secured"):"");status.appendChild(current);
- if(companionKind(e.ally)){const ally=document.createElement("span");ally.className="exp-ally-chip";ally.textContent=expT("队友：","Ally: ")+allyName(e.ally);status.appendChild(ally);}
+ if(!log&&companionKind(e.ally)){const ally=document.createElement("span");ally.className="exp-ally-chip";ally.textContent=expT("队友：","Ally: ")+allyName(e.ally);status.appendChild(ally);}
  const hint=document.createElement("span");hint.className="exp-chart-key";
- hint.textContent=expT("金边可走 · 紫线是岔路 · 只能向前","Gold: available · Violet: change lanes · Forward only");status.appendChild(hint);
+ hint.textContent=e.floodline?expT("舱内可折返 · 缺 1 氧扣 2 血 · 补气站仅用一次","Revisit rooms · 2 HP per missing Oxygen · refill once"):expT("金色可走 · 青色为盟友通道","Gold: available · Teal: ally passage");status.appendChild(hint);
  if(incident){
   const alert=document.createElement("div");alert.className="exp-breach";
-  alert.textContent=expT("潮闸破裂：原通道被淹，只能改道。跳过的房间不会发奖励。","Sluice breach: the original passage flooded. Reroute. Skipped rooms give no rewards.");
-  root.appendChild(alert);
+  alert.textContent=expT("潮闸破裂 · 原通道封闭，改道不会结算跳过的房间。","Sluice breach: the original passage flooded. Reroute. Skipped rooms give no rewards.");
+  side(alert);
  }
- const nearby=state.map.edges.filter(edge=>edge.from===node.id&&!edge.transition&&!edge.closed);
- if(nearby.length>1){
-  const choices=document.createElement("div");choices.className="exp-fork-choices";root.appendChild(choices);
+ const nearby=state.map.edges.filter(edge=>edge.from===node.id&&(!edge.transition||edge.bypass)&&!edge.closed);
+ if(nearby.length){
+  const choices=document.createElement("div");choices.className="exp-fork-choices";side(choices);
+  const caption=document.createElement("span");caption.className="exp-choice-caption";caption.textContent=expT(log?"可前往的航点":"下一站","NEXT STOP");choices.appendChild(caption);
   for(const edge of nearby){
    const n=state.map.nodes.get(edge.to),check=ac(n),fee=edge.gold&&!e.paid.includes(edge.from+">"+edge.to)?edge.gold:0;
-   const label=edge.pivot==="salvage"?expT("压舱打捞 · 精英 → 遗物仓","Pressure salvage · Elite → Relic Cache"):
-    n.expKind==="gate"?expT("带钥匙去守门战","Take the key to the Gatekeeper"):
+   const label=edge.bypass?expT("潜越守门战 · 进入下一舱","Bypass the gatekeeper · Next cabin"):
+    edge.guide?expT("跟灯鱼走密道 · 直达吊索","Follow the guppy · straight to the winch"):
+    edge.pivot==="salvage"?expT("压舱打捞 · 拉吊索 → 战利品仓","Pressure salvage · Winch → Cache"):
+    n.expKind==="gate"?expT("前往下潜闸","Head to the dive gate"):
+    n.expKind==="exit"?expT("挑战守门人","Fight the gatekeeper"):
+    n.expKind==="hub"?expT("折返中央井","Return to the hub"):
+    e.floodline&&state.visited.has(n.id)?expT("折返","Backtrack"):
+    n.haulJob?expT("去拉索打捞 · 可以不打死守卫","Winch salvage · No kill required"):
     n.type==="elite"?expT("打精英 · 通向遗物","Fight the elite · Leads to relics"):
     ["repair","air","clinic","rest"].includes(n.expKind)?expT("去补给","Head to supplies"):
     n.expKind==="meme"||n.expKind==="mystery"?expT("去事件","Head to event"):
     n.type==="battle"?expT("去战斗","Head to battle"):expT("继续构筑","Improve your deck");
-   const details=edge.pivot==="salvage"||n.expKind==="gate"?"":" · "+expName(n);
-   const cost=fee?expT(" · "+fee+" 金"," · "+fee+" Gold"):"";
+   const details=edge.bypass||edge.guide||n.expKind==="hub"||n.expKind==="exit"||edge.pivot==="salvage"||n.expKind==="gate"||n.haulJob?"":" · "+expName(n);
+   const cost=fee?expT(" · "+fee+" 金"," · "+fee+" Gold"):
+    check.hpLoss&&!edge.bypass?expT(" · 缺氧 −"+check.hpLoss+" 血"," · −"+check.hpLoss+" HP"):
+    check.cost?expT(" · "+check.cost+" 氧"," · "+check.cost+" O₂"):"";
+   const lock=check.reason==="winch"?expT(" · 需先完成吊索"," · Winch required"):check.reason==="seal"?expT(" · 需钥匙"," · Key required"):"";
+   const refill=e.floodline&&!state.visited.has(n.id)&&n.id.endsWith("L2")?expT(" · 补 3 氧"," · +3 O₂"):"";
    const skip=edge.skip?expT(" · 跳过 "," · skips ")+expName(state.map.nodes.get(edge.skip)):"";
-   expButton(choices,label+details+cost+skip,()=>enterRoom(n),!check.ok,"exp-fork-choice"+(edge.pivot?" pivot":""));
+   const routeBtn=expButton(choices,label+details+cost+refill+lock+skip,()=>enterRoom(n),!check.ok,"exp-fork-choice"+(edge.pivot?" pivot":"")+(edge.guide?" guide":"")+(edge.bypass||edge.shaft?" shaft":""));
+   if(log){
+    const mark=document.createElement("span");mark.className="exp-route-mark";
+    mark.textContent=edge.bypass?"⇣":edge.guide?"✦":expIcons[n.expKind]||"·";mark.setAttribute("aria-hidden","true");
+    const routeCopy=document.createElement("span");routeCopy.className="exp-route-copy";
+    const name=document.createElement("strong");name.textContent=(edge.bypass||edge.guide)?label:expName(n);
+    const note=document.createElement("small");note.textContent=edge.bypass||edge.guide?expT("特殊通道","Special passage"):label;
+    routeCopy.append(name,note);
+    const badge=document.createElement("span");badge.className="exp-route-cost";
+    badge.textContent=[cost,refill,lock,skip].map(v=>v.replace(/^ · /,"")).filter(Boolean).join(" / ")||expT("不耗氧","No oxygen");
+    routeBtn.setAttribute("aria-label",label+details+cost+refill+lock+skip);
+    routeBtn.textContent="";routeBtn.append(mark,routeCopy,badge);
+   }
   }
  }
- for(const id of node.next){const n=state.map.nodes.get(id);if(n?.cabin!==c&&ac(n).ok)expButton(root,expT("进入下一舱","Enter next cabin"),()=>enterRoom(n),false,"big-btn exp-advance");}
- const resize=bindExpCamera(board,world,buttons,points.get(node.id));
+ const carried=carriedSalvage(e);
+ const decision=document.createElement("div");decision.className="exp-extract-panel";decision.id="exp-extract-panel";
+ const amount=document.createElement("strong");
+ amount.textContent=expT("未入库打捞："+carried,"Unsecured salvage: "+carried);
+ decision.appendChild(amount);
+ const offer=extractionOffer(e,node,state.visited.has(node.id),state.player.hp);
+ const desc=document.createElement("p");
+ desc.textContent=offer
+  ?expT("现在撤离可带回 "+offer.held+"。下一舱最多再得 "+offer.maxNext+"，但倒下会丢掉全部未入库打捞。",
+        "Extract now with "+offer.held+". The next cabin adds up to "+offer.maxNext+", but defeat loses all unsecured salvage.")
+  :expT("每舱最多保留一份打捞。前两舱击败守门人后可撤离；攻克最终 Boss 则直接结算。",
+        "Keep one haul per cabin. The first two gatekeepers open an extraction point. The final boss secures your haul.");
+ decision.appendChild(desc);if(offer||node.next.some(id=>state.map.nodes.get(id)?.cabin!==c&&ac(state.map.nodes.get(id)).ok&&!ac(state.map.nodes.get(id)).edge.bypass)) (log||root).appendChild(decision);
+ if(offer)expButton(decision,expT("安全撤离 · 带回 "+offer.held,"Extract safely · Secure "+offer.held),confirmExtraction,false,"big-btn exp-extract-btn");
+ for(const id of node.next){const n=state.map.nodes.get(id);if(n?.cabin!==c&&ac(n).ok&&!ac(n).edge.bypass)expButton(decision,expT("继续下潜 · 进入下一舱","Push deeper · Enter next cabin"),()=>enterRoom(n),false,"secondary-btn exp-advance");}
+ if(log){
+  const roster=document.createElement("div");roster.className="exp-log-roster";log.appendChild(roster);
+  const head=document.createElement("h4");head.textContent=expT("随行","Crew");roster.appendChild(head);
+  const id=e.ally;const row=document.createElement("div");row.className="exp-log-crew";
+  row.appendChild(companionPortrait(id));
+  const copy=document.createElement("div");copy.className="exp-companion-copy";
+  const name=document.createElement("strong");name.textContent=id?allyName(id):expT("暂无随从","No companion");copy.appendChild(name);
+  const small=document.createElement("small");small.textContent=id?e.floodline?expT("进房前选站位 · 每战下令 1 次","Choose a stance before entering · 1 command per fight"):allyEffect(id)+expT(" · 可点名撞击"," · or a targeted ram"):
+   expT("首战后，普通敌人残血时可花金币和灯油签约。","After the first battle, spend Gold and Oil to recruit wounded foes.");
+  copy.appendChild(small);row.appendChild(copy);roster.appendChild(row);
+  if(id&&e.floodline){
+   const st=e.crewStance==="tide"?"tide":"lamp";
+   const box=document.createElement("div");box.className="exp-stance-choice";
+   box.setAttribute("role","group");box.setAttribute("aria-label",expT("下场随从站位","Companion stance for next fight"));
+   for(const [key,label] of [["lamp",expT("灯侧 · 呼援","Lamp side · Assist")],["tide",expT("潮侧 · 撞击","Tide side · Ram")]]){
+    const select=expButton(box,label,()=>{
+      if(state.screen!=="map"||state.exp!==e||!e.ally||key===st)return;
+      e.crewStance=key; renderMap();
+    },false,"exp-crew-btn exp-stance-btn");
+    select.setAttribute("aria-pressed",String(key===st));
+   }
+   roster.appendChild(box);
+   const help=document.createElement("p");help.className="exp-stance-note";
+   help.textContent=st==="lamp"?allyEffect(id):expT("点名打 6；本回合先用暗攻给同一目标挂盐，命中蓄势重击可耗 1 盐蚀再减 4。","Deal 6 to one target. Apply Brine to that target with a dark attack this turn to spend 1 Brine and trim a charged strike by 4.");
+   roster.appendChild(help);
+  }
+ }
+ const resize=bindExpCamera(board,world,buttons,points.get(node.id),view);
  showScreen("map");resize();saveRun("map");
 }
+function confirmExtraction(){
+ const node=state.map?.nodes.get(state.currentRoomId);
+ if(state.screen!=="map"||!node||!extractionOffer(state.exp,node,state.visited.has(node.id),state.player.hp))return;
+ openOverlay(expT("确认安全撤离？","Extract safely?"),'<div id="exp-extract-confirm"></div>',"exp-extract");
+ const target=$("exp-extract-confirm");
+ target.innerHTML="";
+ const msg=document.createElement("p");
+ msg.textContent=expT("带回当前打捞并结束本次远征，不能再返回这局。","Secure the current haul and end this expedition. It cannot be resumed.");
+ target.appendChild(msg);
+ expButton(target,expT("确认撤离","Confirm extraction"),()=>{
+  if(state.screen!=="map"||state.currentRoomId!==node.id||!state.visited.has(node.id)||
+      !extractionOffer(state.exp,node,true,state.player.hp))return;
+  closeOverlay();showEnd(false,"extracted");
+ },false,"big-btn");
+ expButton(target,expT("取消","Cancel"),closeOverlay);
+}
 function expRoomDone(node){
- if(node.terminal)state.exp.seals[node.cabin-1]=true;
+ if(node.terminal){
+  state.exp.seals[node.cabin-1]=true;
+  const delta=recoverSalvage(state.exp,node);
+  if(delta)toast(expT("打捞 +"+delta+"（撤离才入库）","Salvage +"+delta+" (unsecured)"));
+ }
  renderMap();
 }
 function renderExpRoom(node){
@@ -556,6 +709,7 @@ function renderExpRoom(node){
  let story=expT("这里的选择只结算一次。","This room pays out once.");
  if(kind==="meme")story=expT("留声筒反复说：把我放到下一张。标记只持续下一战。亮面净化；暗面传给右边，首次返 1 油抽 1；留在手里过回合掉 2 生命。",
   "The recorder whispers: put me on the next card. One battle only. Light clears it, Dark passes it right (+1 Oil, draw 1 once). Holding it through end turn loses 2 HP.");
+ if(node.terminal)story+=expT(" 完成这里可取得钥匙与 "+salvageValue(node,e)+" 点打捞；每舱只留最高一份。"," Finish here for a key and "+salvageValue(node,e)+" salvage; only the largest haul per cabin counts.");
  roomShell(expName(node),kind==="meme"?"eye":kind==="relic"?"chest":"lantern",story);
  const opt=(zh,en,subZh,subEn,cb,disabled=false,icon="lantern")=>roomOption(icon,expT(zh,en),expT(subZh,subEn),cb,disabled);
  if(kind==="meme"){
@@ -690,7 +844,12 @@ function enterRoom(node) {
   if(!node||state.screen!=="map")return;
   if(state.exp){
     const a=moveExp(state.map,state.exp,state.player,state.currentRoomId,node.id);
-    if(!a.ok){toast(expT("这条路现在不能走","Route unavailable"));return;}
+    if(!a.ok){toast(a.reason==="air"?expT("氧气不足，无法潜越。","Not enough oxygen to bypass."):expT("这条路现在不能走","Route unavailable"));return;}
+    if(state.player.hp<=0){state.currentRoomId=node.id;showEnd(false);return;}
+    if(state.exp.floodline&&node.id.endsWith("L2")&&!state.visited.has(node.id)){
+      state.exp.air=Math.min(AIR_MAX,airReserve(state.exp)+3);
+      toast(expT("补气站已用 · 补充至多 3 氧","Used the refill station · Up to +3 Oxygen"));
+    }
     if(node.expKind==="hub"||node.expKind==="gate"){
        state.visited.add(node.id);state.currentRoomId=node.id;renderMap();return;
     }
@@ -731,7 +890,10 @@ function startBattle(kind, floor) {
   const rng = state.exp?expRng("battle"):state.daily
     ? dailyStream(`battle:${state.currentRoomId || `${kind}${floor}`}`) : state.rng;
   const expNode=state.exp?state.map.nodes.get(state.currentRoomId):null;
-  const ids=expNode?.eliteId?[expNode.eliteId]:state.daily && kind === "boss" ? [state.daily.bossId]
+  const firstFloodBattle=kind==="battle"&&state.exp?.floodline&&state.exp.firstCombat;
+  const firstContact=kind==="battle"&&!state.exp?.floodline&&state.exp?.firstCombat&&/^e1[LCR]1$/.test(expNode?.id);
+  const guideRoom=kind==="battle"&&state.exp?.floodline&&expNode?.id==="e1C2";
+  const ids=firstContact||guideRoom?["crab","guppy"]:expNode?.eliteId?[expNode.eliteId]:state.daily && kind === "boss" ? [state.daily.bossId]
     : pickEncounter(rng, floor, kind);
   const scale = kind === "boss" ? 0 : Math.floor(floor * 1.2); // 15 floors: gentler per-floor HP
   const enemies = ids.map((id) => spawnEnemy(id, rng, scale));
@@ -753,9 +915,12 @@ function startBattle(kind, floor) {
   const pending=state.exp?.pollution?state.player.deck.find(c=>c.expId===state.exp.pollution):null;
   state.battle=newBattle(state.player,enemies,rng,{deep:state.deep,dailyModifier:mod||null,
     expOpening:state.exp?.firstCombat===true,echoUid:pending?.uid,keeper:state.exp?.keeper,
-    companion:state.exp?.ally,allowParley:!!state.exp&&kind==="battle"&&expNode?.expKind!=="exit",
+    companion:state.exp?.ally,companionStance:state.exp?.floodline?(state.exp.crewStance==="tide"?"tide":"lamp"):null,allowParley:!!state.exp&&kind==="battle"&&expNode?.expKind!=="exit"&&!firstFloodBattle,
+    contractParley:!!state.exp?.floodline,
     counter:state.exp&&kind==="battle"&&expNode?.expKind!=="exit"?tacticCounter(state.exp.tactics):null,
     startLight:kind==="boss"&&state.exp?.bossLight!=null?state.exp.bossLight:mod==="dimStart"?2:mod==="blazingStart"?8:undefined});
+  if(firstContact)state.battle.guideUid=enemies[1].uid;
+  if(expNode?.haulJob)state.battle.haul={cabin:expNode.cabin,pulls:0,lastTurn:0,escaped:false};
   if(state.exp){state.exp.firstCombat=false;state.exp.pollution=null;}
   state.selectedCard = null;
   state.burnMode = false;
@@ -833,7 +998,7 @@ function renderBattle() {
   const b = state.battle;
   if (!b) return;
   $("turn-banner").textContent = b.over
-    ? t(b.won ? "victory" : "defeat")
+    ? (b.haul?.escaped?expT("吊索撤出","Winch cleared"):t(b.won ? "victory" : "defeat"))
     : t("turnMove", { turn: b.turn });
   $("keeper-art").innerHTML = keeperArt();
   $("keeper-hpfill").style.width = `${Math.max(0, (100 * p.hp) / p.maxHp)}%`;
@@ -847,6 +1012,7 @@ function renderBattle() {
     b.vulnerable > 0 && ["bad", t("statusGlowmarked", { n: b.vulnerable })],
   ]);
 
+  renderCompanionPresence(b);
   const zone = $("enemy-zone");
   zone.innerHTML = "";
   for (const enemy of b.enemies) {
@@ -881,6 +1047,18 @@ function renderBattle() {
         enemy.hp>0 && b.pactMarks.has(enemy.uid) && ["poison", expT("退潮契","Ebb Pact")],
         enemy.hp>0 && b.counter?.uid===enemy.uid&&!b.counter.used&&b.turn<=2&&["bad",counterLabel(b.counter.kind)],
       ])}</div>`;
+    if(b.contractParley&&!b.recruited&&!b.over){
+      const contract=parleyStatus(b,enemy);
+      if(contract.available){
+        const tag=document.createElement("div");
+        tag.className="enemy-contract"+(contract.wounded?" ready":"");
+        tag.textContent=expT("招安 ≤"+contract.limit+"% · 25 金＋"+contract.cost+" 油","Recruit ≤"+contract.limit+"% · 25 Gold + "+contract.cost+" Oil");
+        const threshold=document.createElement("i");threshold.className="contract-threshold";
+        threshold.style.left=contract.limit+"%";threshold.setAttribute("aria-hidden","true");
+        el.querySelector(".hpbar").appendChild(threshold);
+        el.insertBefore(tag,el.querySelector(".status-row"));
+      }
+    }
     el.addEventListener("click", () => {
       if (state.selectedCard && needsTarget(state.selectedCard) && enemy.hp > 0) playSelectedOn(enemy);
     });
@@ -956,6 +1134,7 @@ function renderBattle() {
     hand.appendChild(el);
   });
   renderCrewActions(b);
+  renderWinch(b);
   expBattleInfo(expeditionPreview(b,state.selectedCard||b.hand.find(c=>c.uid===state.touchPreviewUid)||{}));
   renderTutorial();
   updateHud();
@@ -989,27 +1168,95 @@ function allyEffect(id){
  return kind==="guard"?expT("+7 格挡","+7 Block"):kind==="light"?expT("+2 灯火，抽 1","+2 Light, draw 1"):
  expT("首个存活敌人 +4 盐蚀","First living enemy: +4 Brine");
 }
+function renderWinch(b){
+ const bar=$("exp-winch-actions");
+ bar.innerHTML="";bar.hidden=!b.haul;
+ if(!b.haul)return;
+ const h=b.haul;
+ const header=document.createElement("strong");
+ header.textContent=expT("拉索 "+h.pulls+"/3","Winch "+h.pulls+"/3");
+ bar.appendChild(header);
+ const note=document.createElement("span");
+ note.textContent=expT("每轮可花 1 油拉索，撑过敌方回合才能收缆。绕过守卫，不领精英掉落。",
+                    "Pull once per turn for 1 Oil. Survive the enemy turn before leaving. No elite loot if you leave.");
+ bar.appendChild(note);
+ expButton(bar,expT("拉一次 · 1 油","Pull · 1 Oil"),()=>{
+  if(state.screen==="battle"&&state.battle===b&&pullWinch(b))finishCrewAction([]);
+ },b.over||b.busy||b.energy<1||h.lastTurn===b.turn||h.pulls>=3,"exp-crew-btn");
+ expButton(bar,expT("收缆离场 · "+haulCargo(h.cabin,h.pulls)+" 打捞","Leave · "+haulCargo(h.cabin,h.pulls)+" salvage"),()=>{
+  if(state.screen==="battle"&&state.battle===b&&leaveWinch(b))finishCrewAction([]);
+ },!canLeaveWinch(b),"exp-crew-btn winch-leave");
+}
+function companionPortrait(id){
+ const span=document.createElement("span");span.className="exp-companion-art";
+ if(companionKind(id)){span.innerHTML=creatureSvg(ENEMY_LIBRARY[id].art,false);}
+ else span.innerHTML=iconSvg("lantern","icon");
+ span.setAttribute("aria-hidden","true");return span;
+}
+function renderCompanionPresence(b){
+ const anchor=$("exp-companion-field");
+ const id=state.exp?.ally||b.companion;
+ anchor.hidden=!state.exp||!companionKind(id);
+ anchor.innerHTML="";
+ if(anchor.hidden)return;
+ anchor.appendChild(companionPortrait(id));
+ const desc=document.createElement("div");desc.className="exp-companion-copy";anchor.appendChild(desc);
+ const name=document.createElement("strong");name.textContent=allyName(id);desc.appendChild(name);
+ const note=document.createElement("small");
+ note.textContent=b.recruited?expT("已入队 · 下场可行动","Joined · Ready next battle"):
+   b.companionUsed?expT("随从 · 本场已行动","Crew · Spent this battle"):
+   b.companionStance==="lamp"?expT("灯侧 · 可呼援","Lamp side · Assist ready"):
+   b.companionStance==="tide"?expT("潮侧 · 可撞击","Tide side · Ram ready"):expT("随从 · 可下令","Crew · Ready");
+ desc.appendChild(note);
+}
 function renderCrewActions(b){
  const bar=$("exp-crew-actions");
  bar.innerHTML="";
  bar.hidden=!state.exp||(!b.allowParley&&!b.companion);
  if(bar.hidden)return;
- if(b.companion)expButton(bar,expT("呼援：","Call ")+allyName(b.companion)+" · "+allyEffect(b.companion),()=>{
+ if(b.companion&&b.companionStance!=="tide")expButton(bar,expT("呼援：","Call ")+allyName(b.companion)+" · "+allyEffect(b.companion),()=>{
   const events=[];if(state.screen!=="battle"||b!==state.battle||!callCompanion(state.player,b,events))return;
   finishCrewAction(events);
  },b.companionUsed||b.over||b.busy,"exp-crew-btn");
+ if(b.companion&&b.companionStance!=="lamp")expButton(bar,expT("随从撞击 · 选目标","Companion ram · Choose target"),()=>openCompanionRam(b),
+   b.companionUsed||b.over||b.busy,"exp-crew-btn ram");
  if(!b.allowParley||b.recruited||b.over)return;
  const offers=b.enemies.map(enemy=>({enemy,info:parleyStatus(b,enemy)})).filter(x=>x.info.available);
  if(!offers.length)return;
  if(!offers.some(x=>x.info.wounded)){
+  if(b.contractParley)return; // Exact cost and threshold are already on each enemy.
   const tip=document.createElement("span");tip.className="exp-crew-hint";
-  tip.textContent=expT("招安：普通敌人剩 25% 血时可花 2 油","Recruit ordinary foes at 25% HP for 2 Oil");
+  tip.textContent=expT((b.contractParley?"契约 25 金 + 灯油 · ":"可交涉 · ")+offers.map(({enemy,info})=>enemyDisplayName(enemy)+" 剩 "+Math.ceil(enemy.hp*100/enemy.maxHp)+"% / "+info.limit+"%").join(" · "),
+   "Parley at "+offers.map(({enemy,info})=>enemyDisplayName(enemy)+": "+info.limit+"% HP").join(" · "));
   bar.appendChild(tip);return;
  }
  for(const {enemy} of offers.filter(x=>x.info.wounded)){
-  const btn=expButton(bar,expT("交谈：","Talk to ")+enemyDisplayName(enemy),()=>openParley(b,enemy),b.busy||b.over,"exp-crew-btn recruit");
+  const guide=b.guideUid===enemy.uid;
+  if(guide){
+   const tag=document.createElement("strong");tag.textContent=expT("灯鱼用尾鳍指向一条密道","The guppy signals a hidden passage");bar.appendChild(tag);
+  }
+  const btn=expButton(bar,guide?expT("和灯鱼谈条件","Hear the guppy's terms"):expT("交谈：","Talk to ")+enemyDisplayName(enemy),()=>openParley(b,enemy),b.busy||b.over,"exp-crew-btn recruit"+(guide?" first-contact":""));
   btn.title=allyEffect(enemy.id)+expT(" · 下一战起可用"," · available from next battle");
  }
+}
+function openCompanionRam(b){
+ if(state.screen!=="battle"||state.battle!==b||b.over||b.busy||b.companionUsed)return;
+ openOverlay(expT("命令随从撞击","Command a companion ram"),'<div id="exp-ram"></div>',"exp-ram");
+ const wrap=$("exp-ram"),intro=document.createElement("p");
+ intro.textContent=b.companionStance==="tide"?expT("点名造成 6 点伤害（先扣格挡）。同回合暗攻挂盐后，撞有重击预告的同一目标可耗 1 盐蚀减 4 伤害。","Deal 6 to one target (Block first). Dark-attack Brine applied to that target this turn can spend 1 Brine to trim a charged strike by 4."):expT("对选中的敌人造成 6 点伤害（先扣格挡）。撞击和呼援共用本场一次行动。",
+  "Deal 6 damage to one target (Block first). Ram shares the one assist per battle.");
+ wrap.appendChild(intro);
+ for(const enemy of b.enemies.filter(e=>e.hp>0)){
+  const p=ramPreview(enemy,b);
+  const suffix=p?.kind==="crewCut"?expT(" · 耗 1 盐蚀，重击 −4"," · Spend 1 Brine, charged strike −4"):p?.kind==="cancel"?expT(" · 取消蓄势"," · Cancel charge"):
+   p?.kind==="weaken"?expT(" · 打断重击"," · Weaken charged attack"):"";
+  expButton(wrap,enemyDisplayName(enemy)+suffix,()=>{
+   const events=[];
+   if(state.screen!=="battle"||state.battle!==b||!ramCompanion(state.player,b,enemy,events))return;
+   closeOverlay();finishCrewAction(events);
+  },false,"exp-crew-btn ram-target");
+ }
+ expButton(wrap,expT("取消，不消耗行动","Cancel without spending the action"),closeOverlay,false,"exp-crew-btn");
 }
 function openParley(b,enemy){
  if(state.screen!=="battle"||state.battle!==b)return;
@@ -1017,8 +1264,8 @@ function openParley(b,enemy){
  if(!choices.length)return;
  openOverlay(expT("招安谈判 · ","Parley · ")+enemyDisplayName(enemy),'<div id="exp-parley"></div>',"exp-parley");
  const wrap=$("exp-parley"), line=document.createElement("p");
- const kind=companionKind(enemy.id);
- line.textContent=kind==="guard"?expT("「修好我的壳，我替你挡下一刀。」","‘Mend my shell and I will take a blow for you.’"):
+ const kind=companionKind(enemy.id),guide=b.guideUid===enemy.uid;
+ line.textContent=guide?expT("「替我挡住那只蟹，我带你从漏水管直达吊索。」","‘Get me past the crab and I’ll show you a tunnel straight to the winch.’"):kind==="guard"?expT("「修好我的壳，我替你挡下一刀。」","‘Mend my shell and I will take a blow for you.’"):
   kind==="light"?expT("「分我一点灯火，我给你带路。」","‘Share some light and I will guide you.’"):
   expT("「先把盾放下，我才信你。」","‘Lower your guard, then I will trust you.’");
  wrap.appendChild(line);
@@ -1027,14 +1274,19 @@ function openParley(b,enemy){
  wrap.appendChild(details);
  for(const offer of choices){
   const k=offer.cost;
-  const label=offer.id==="oil"?expT("给条活路 · "+k+" 油","Spare it · "+k+" Oil"):
+  const label=offer.id==="contract"?expT("签下契约 · "+offer.gold+" 金 + "+k+" 油","Sign contract · "+offer.gold+" Gold + "+k+" Oil"):
+   offer.id==="oil"&&guide?expT("把灯鱼带上 · "+k+" 油","Take the guppy with you · "+k+" Oil"):
+   offer.id==="oil"?expT("给条活路 · "+k+" 油","Spare it · "+k+" Oil"):
    offer.id==="gold"?expT("出钱修壳 · "+k+" 金","Mend its shell · "+k+" Gold"):
    offer.id==="light"?expT("分出 "+k+" 灯火","Share "+k+" Light"):expT("卸下 "+k+" 格挡","Lower "+k+" Block");
   expButton(wrap,label,()=>{
    const events=[];
    if(state.screen!=="battle"||b!==state.battle||!recruitEnemy(state.player,b,enemy,events,offer.id))return;
-   state.exp.ally=b.companion;closeOverlay();finishCrewAction(events);
-   toast(expT("招安成功：下一战可以呼援","Recruited: can assist starting next battle"));
+   state.exp.ally=b.companion;
+   const foundPassage=guide||(state.exp.floodline&&enemy.id==="guppy"&&state.currentRoomId==="e1C2");
+   if(foundPassage)state.exp.guide=true;
+   closeOverlay();finishCrewAction(events);
+   toast(foundPassage?expT("灯鱼入队。打完这场，就能走密道。","Guppy joined. Win this fight to use its shortcut."):expT("招安成功：下一战可以呼援","Recruited: can assist starting next battle"));
   },!offer.ok,"exp-crew-btn recruit");
  }
  expButton(wrap,expT("不谈了，继续战斗","Leave and keep fighting"),closeOverlay,false,"exp-crew-btn");
@@ -1467,6 +1719,16 @@ function showReward() {
   if(state.exp&&state.battle){
     if(state.battle.rewardGranted)return;
     state.battle.rewardGranted=true;
+    const h=state.battle.haul;
+    if(h){
+      (state.exp.haulByCabin??=[])[h.cabin-1]=h.pulls;
+      if(h.escaped){
+        harvestCounters();
+        renderMap(); // only the downstream terminal pays the crate, as usual
+        toast(expT("已离开打捞点：去战利品仓取货。","Winch cleared. Collect your haul at the cache."));
+        return;
+      }
+    }
     rememberTactics(state.exp,state.currentRoomId,state.battle.habits);
   }
   const p = state.player;
@@ -1862,6 +2124,17 @@ function renderEnd(won) {
   $("end-text").innerHTML = t(won ? "endWinText" : "endLoseText");
   $("btn-again").textContent = t(state.daily ? "dailyAgain" : "newRun");
   $("btn-back-menu").textContent = t("backToMenu");
+  const outcome=state.exp?.extractionResult;
+  if(outcome){
+   const last=outcome.outcome;
+   $("end-title").textContent=last==="lost"?expT("失联 · 打捞未带回","Expedition lost"):
+    last==="cleared"?expT("塔心攻克 · 打捞入库","Heart cleared · Haul secured"):expT("安全撤离 · 打捞入库","Extracted safely");
+   $("end-art").innerHTML=iconSvg(last==="lost"?"grave":"chest","icon room-icon");
+   $("end-text").textContent=last==="lost"
+    ?expT("本次未入库打捞全部丢失："+outcome.held+"。以往纪录不受影响。","Lost unsecured salvage: "+outcome.held+". Previous records are safe.")
+    :expT("从第 "+outcome.cabin+" 舱带回 "+outcome.secured+" 点打捞。","Secured "+outcome.secured+" salvage from Cabin "+outcome.cabin+".");
+   $("btn-again").textContent=expT("再开一次远征","New expedition");
+  }
   const dailyBox = $("daily-result");
   const copyBtn = $("btn-copy-report");
   if (state.daily && state.dailyResult) {
@@ -1896,13 +2169,17 @@ function renderEnd(won) {
   ].map((x) => `<span>${x}</span>`).join("");
   showScreen("end");
 }
-function showEnd(won) {
+function showEnd(won, expeditionEnding = won ? "cleared" : "lost") {
   state.endWon = won;
   if (!state.endRecorded) { // record once; language switches only re-render
     state.endRecorded = true;
     harvestCounters();
     if (state.tutorial) endTutorial();
-    if (won && !state.sceneMode) {
+    if(state.exp&&!state.sceneMode){
+      const result=expeditionOutcome(state.exp,expeditionEnding,state.map.nodes.get(state.currentRoomId),state.seed,state.player.hp);
+      if(result)recordExtraction(result);
+    }
+    if (won && !state.exp && !state.sceneMode) {
       meta.stats.wins++;
       meta.deepBest = Math.max(meta.deepBest, state.deep);
       if (state.deep >= meta.deepUnlocked && meta.deepUnlocked < 5)
@@ -2139,6 +2416,62 @@ function makeBubbles() {
 /** ?scene=battle|map|reward|deck|boss jumps to a rich mid-run moment (for
  *  screenshots and quick testing). Without it, the title screen opens. */
 function setupScene(scene) {
+  if(["flood","atlas","ram","crew","stance-light","stance-tide"].includes(scene)){
+    if(["flood","atlas"].includes(scene)&&loadRunSave(EXP_KEY)){continueRun(EXP_KEY);return;}
+    const seed=342444;
+    newRun(seed,0,{exp:randomExpFlex(seed),keeper:"tidehunter",floodline:true});
+    if(scene==="ram"||scene==="stance-light"||scene==="stance-tide"){
+      state.exp.ally="guppy";
+      state.exp.crewStance=scene==="stance-light"?"lamp":"tide";
+      state.currentRoomId="e2R3";
+      state.visited.add("e2R3");
+      startBattle("elite",state.map.nodes.get("e2R3").floor);
+      const b=state.battle,elite=b.enemies[0];
+      if(scene==="stance-light"){
+        b.enemies=[spawnEnemy("crab",expRng("sample")),spawnEnemy("guppy",expRng("sample"))];
+        b.light=6;
+        b.hand=["tideGuard","tideGuard","tideGuard","lampStrike","lampStrike"].map(id=>makeCard(id));
+        toast(expT("灯侧演练：先呼援把灯火从 6 提到 8，再打亮面的挥击。","Lamp drill: assist from 6 to 8 Light, then play your bright strikes."));
+      }else{
+        elite.intent={...ENEMY_LIBRARY.hermit.moves.find(m=>m.interruptible)};
+        elite.scriptIdx=3;
+        b.enemies.push(spawnEnemy("crab",expRng("sample")));
+        if(scene==="stance-tide"){
+          b.light=2;
+          b.hand=["tideGuard","lampStrike","tideGuard"].map(id=>makeCard(id));
+          toast(expT("潮侧演练：先暗面挥击挂盐，再点名撞同一个骑士。","Tide drill: dark-strike the Knight to apply Brine, then ram the same target."));
+        }
+      }
+      renderBattle();
+    }else if(scene==="crew"){
+      state.exp.firstCombat=false;
+      state.currentRoomId="e1C2";
+      ["e1C1","e1C2"].forEach(id=>state.visited.add(id));
+      startBattle("battle",state.map.nodes.get("e1C2").floor);
+      for(const enemy of state.battle.enemies)enemy.hp=Math.floor(enemy.maxHp*.25);
+      renderBattle();
+      toast(expT("签约练习：敌人已压到可交涉血线。","Contract practice: the enemies are already wounded."));
+    }else renderMap();
+    return;
+  }
+  if(scene==="guide"){
+    if(loadRunSave(EXP_KEY)){continueRun(EXP_KEY);return;}
+    const seed=342444;
+    newRun(seed,0,{exp:randomExpFlex(seed),keeper:"tidehunter"});
+    renderMap();
+    return;
+  }
+  if(scene==="winch"){
+    const seed=777;
+    newRun(seed,0,{exp:randomExpFlex(seed),keeper:"lamplighter"});
+    state.currentRoomId="e1R3";
+    state.visited=new Set(["e1H","e1R1","e1R2","e1R3"]);
+    state.exp.trail=["e1H>e1R1","e1R1>e1R2","e1R2>e1R3"];
+    state.player.hp=34;
+    startBattle("elite",state.map.nodes.get(state.currentRoomId).floor);
+    toast(expT("吊索试打：练习进度与正式试玩分开。","Winch sample: practice uses a separate save."));
+    return;
+  }
   if (scene === "daily-end" || scene === "daily-lose") {
     const info = dailyInfoFor();
     newRun(info.seed, 0, { daily: { ...info, official: true } });
@@ -2360,7 +2693,7 @@ function applyStaticI18n() {
   $("rule-kindle").textContent = t("ruleKindle");
   $("rule-intents").textContent = t("ruleIntents");
   $("mode-exp-title").textContent=expT("三舱远征","Three Cabins Expedition");
-  $("mode-exp-copy").textContent=expT("随机起手 · 潮变改道 · 招安队友","Random opening deck · tidebreak routes · enemy recruitment");
+  $("mode-exp-copy").textContent=expT("拉索还是清场 · 战利品要活着带回","Winch or fight · bring the haul back alive");
   $("mode-classic-title").textContent=expT("经典下潜","Classic Descent");
   $("mode-classic-copy").textContent=expT("15 层全图 · 固定起手 · 自选深潜难度","15-depth tower · standard starting deck · optional Deep Dive tiers");
   $("btn-start").textContent = t("begin");

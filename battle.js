@@ -4,7 +4,7 @@
 // floating numbers, shakes and log lines. No DOM in here.
 
 import { cardDef, cardDisplayName, makeCard, shuffleInPlace } from "./cards.js";
-import { ENEMY_LIBRARY, enemyDisplayName, intentHitDamage, moveDisplayLabel, rollIntent } from "./enemies.js";
+import { ENEMY_LIBRARY, enemyDisplayName, crewHitCut, intentHitDamage, moveDisplayLabel, rollIntent } from "./enemies.js";
 import { t, getLang } from "./i18n.js";
 import { echoSuccessor, expOpening, keeperSpec } from "./expedition.js";
 const tx=(zh,en)=>getLang()==="zh"?zh:en;
@@ -57,8 +57,9 @@ export function newBattle(player, enemies, rng, opts = {}) {
     nextOil: 0, thorns: 0, searingHood: 0, hoodUsed: false, noonBeacon: false,
     trenchEcho: 0, salineMist: 0, retainBlock: 0, refractNext: false,
     keeper:keeperSpec(opts.keeper)?.id||null, keeperGuardTurn:0, keeperLitPlays:0, keeperExtraDial:0,
-    allowParley:opts.allowParley===true, companion:companionKind(opts.companion)?opts.companion:null,
-    companionUsed:false, recruited:false, pactMarks:new Set(),
+    allowParley:opts.allowParley===true, contractParley:opts.contractParley===true, companion:companionKind(opts.companion)?opts.companion:null,
+    companionStance: ["lamp","tide"].includes(opts.companionStance)?opts.companionStance:null,
+    darkBrineTurn:new Map(), companionUsed:false, recruited:false, pactMarks:new Set(),
     habits:{bright:0,dark:0,guard:0}, counter:opts.counter&&enemies.length?{kind:opts.counter,uid:enemies[0].uid,used:false}:null,
     lightFromRight:false, expWire:false, expChain:{last:null,n:0,hits:0},
     echo: opts.echoUid == null ? null : {uid:opts.echoUid,wait:false,movedTurn:0,reward:false},
@@ -317,9 +318,10 @@ function damageEnemy(player, battle, enemy, rawAmount, events, source, bonus = 0
   return dealt;
 }
 
-export function damageKeeper(player, battle, rawAmount, events, source) {
+export function damageKeeper(player, battle, rawAmount, events, source, crewHit=null) {
   let amount = rawAmount;
   if (battle.vulnerable > 0) amount = Math.floor(amount * 1.5);
+  if(crewHit)amount-=crewHitCut(crewHit.intent,crewHit.index,amount);
   const blocked = Math.min(battle.block, amount);
   battle.block -= blocked;
   const dealt = amount - blocked;
@@ -429,6 +431,7 @@ export function playCard(player, battle, card, target, events) {
       // Dark-face Attack: +2 Brine (+1 Abyss Prism), once per card per enemy.
       if (dark && d.type === "attack" && enemy.hp > 0) {
         enemy.brine += 2 + (battle.relics.includes("abyssPrism") ? 1 : 0);
+        if(battle.companionStance==="tide")battle.darkBrineTurn.set(enemy.uid,battle.turn);
         events.push({ kind: "status", who: enemy.uid,
           text: t("logDarkBrine", { name: enemyDisplayName(enemy) }) });
       }
@@ -622,15 +625,18 @@ export function companionKind(id){
 export function parleyStatus(b,enemy){
  if(!b.allowParley||!b.enemies.includes(enemy)||enemy?.hp<=0||enemy.boss||enemy.elite||!companionKind(enemy.id))
   return {ok:false,available:false};
- const pact=b.pactMarks.has(enemy.uid),limit=pact?40:25,cost=pact?1:2;
+ const guide=enemy.uid===b.guideUid;
+ const pact=b.pactMarks.has(enemy.uid),limit=guide?100:pact?40:25,cost=pact&&!guide?1:2;
  const wounded=enemy.hp*100<=enemy.maxHp*limit;
  return {available:true,limit,cost,wounded,ok:wounded&&!b.recruited&&!b.busy&&!b.over&&b.energy>=cost};
 }
 export function parleyOffers(player,b,enemy){
  const status=parleyStatus(b,enemy);
  if(!status.available||!status.wounded||b.recruited||b.busy||b.over)return [];
+ if(b.contractParley)return [{id:"contract",cost:status.cost,gold:25,ok:player.gold>=25&&b.energy>=status.cost}];
  const offers=[{id:"oil",cost:status.cost,ok:b.energy>=status.cost}];
  const kind=companionKind(enemy.id);
+ if(enemy.uid===b.guideUid)return offers;
  if(kind==="guard")offers.push({id:"gold",cost:15,ok:player.gold>=15});
  // Temporary resources have no real price if the fight is about to end.
  if(b.enemies.some(e=>e!==enemy&&e.hp>0)){
@@ -642,7 +648,8 @@ export function parleyOffers(player,b,enemy){
 export function recruitEnemy(player,b,enemy,events,pay="oil"){
  const offer=parleyOffers(player,b,enemy).find(x=>x.id===pay&&x.ok);
  if(!offer)return false;
- if(pay==="oil")b.energy-=offer.cost;
+ if(pay==="contract"){b.energy-=offer.cost;player.gold-=offer.gold;}
+ else if(pay==="oil")b.energy-=offer.cost;
  else if(pay==="gold")player.gold-=offer.cost;
  else if(pay==="light")b.light-=offer.cost;
  else b.block-=offer.cost;
@@ -654,7 +661,7 @@ export function recruitEnemy(player,b,enemy,events,pay="oil"){
 }
 export function callCompanion(player,b,events){
  const kind=companionKind(b.companion);
- if(!kind||b.companionUsed||b.busy||b.over)return false;
+ if(!kind||b.companionStance==="tide"||b.companionUsed||b.busy||b.over)return false;
  const first=b.enemies.find(e=>e.hp>0);if(!first)return false;
  b.companionUsed=true;
  if(kind==="guard"){
@@ -667,6 +674,42 @@ export function callCompanion(player,b,events){
  }else{
   first.brine+=4;note(events,"呼援 · 首个存活敌人盐蚀 +4","Assist · apply 4 Brine to the first living enemy");
  }
+ return true;
+}
+
+export function ramPreview(enemy,b=null){
+ const m=enemy?.intent;
+ if(b?.companionStance==="tide"){
+  // The base dark-card interrupt still works. The combo can trim its
+  // remaining heavy strike, but never a guard, windup, or routine attack.
+  if(m?.kind!=="attack"||!(m.interruptible||m.charge)||m.crewCut||
+     b.darkBrineTurn.get(enemy.uid)!==b.turn||enemy.brine<1)return null;
+  return {kind:"crewCut",amount:4};
+ }
+ if(!m||m.interrupted)return null;
+ if(m.interruptible)return {kind:"weaken",value:m.interruptible.value,hits:m.interruptible.hits||1};
+ if(m.kind==="charge")return {kind:"cancel"};
+ if(m.charge&&m.kind==="attack")return {kind:"weaken",value:Math.max(1,Math.floor(m.value*.75)),hits:m.hits||1};
+ return null;
+}
+export function ramCompanion(player,b,enemy,events){
+ if(!companionKind(b.companion)||b.companionStance==="lamp"||b.companionUsed||b.busy||b.over||!b.enemies.includes(enemy)||enemy.hp<=0)return false;
+ b.companionUsed=true;
+ damageEnemy(player,b,enemy,6,events,tx("随从撞击","Companion ram"));
+ const result=enemy.hp>0?ramPreview(enemy,b):null;
+ if(result?.kind==="crewCut"){
+  enemy.brine--;
+  enemy.intent={...enemy.intent,crewCut:result.amount};
+  note(events,"潮侧连击 · 消耗 1 盐蚀，重击伤害 −4","Tide combo · spend 1 Brine; charged strike −4 damage");
+ }else if(result?.kind==="cancel"){
+  enemy.charging=false;
+  enemy.intent={kind:"stagger",label:tx("蓄势已打断","Charge interrupted")};
+  note(events,"随从撞散了蓄势","The ram broke the charge");
+ }else if(result?.kind==="weaken"){
+  enemy.intent={...enemy.intent,value:result.value,hits:result.hits,interrupted:true};
+  note(events,"随从打断蓄势，重击减弱","The ram weakened the charged strike");
+ }
+ checkBattleEnd(player,b,events);
  return true;
 }
 
@@ -739,7 +782,7 @@ export function runEnemyTurn(player, battle, events) {
         }
         const hits = move.hits || 1;
         for (let h = 0; h < hits && player.hp > 0; h++) {
-          damageKeeper(player, battle, intentHitDamage(enemy, battle.light), events, `${enemyDisplayName(enemy)} (${moveDisplayLabel(move.label)})`);
+          damageKeeper(player, battle, intentHitDamage(enemy, battle.light), events, `${enemyDisplayName(enemy)} (${moveDisplayLabel(move.label)})`, move.crewCut?{intent:move,index:h}:null);
           if (battle.thorns > 0 && enemy.hp > 0)
             damageEnemy(player, battle, enemy, battle.thorns, events, t("logThorns"), 0);
         }
