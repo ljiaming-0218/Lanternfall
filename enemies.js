@@ -207,6 +207,8 @@ export function intentBadge(enemy, light = null, keeperVulnerable = 0, previewIn
     case "debuff": return { icon: "spiral", text: t("intentDebuff"), label, cls: "buff" };
     case "heal": return { icon: "heart", text: `+${m.value}` + (m.windupNext ? " ⚠" : ""), label, cls: "guard" };
     case "charge": return { icon: "warn", text: t("intentCharging"), label, cls: "" };
+    case "knightShade": return {icon:"warn",text:m.foiled?"—":"◆ −"+m.value,label:label+" · "+
+      (getLang()==="zh"?(m.foiled?"已拆招":"暗攻可拆"):(m.foiled?"Foiled":"Dark attack counters")),cls:""};
     case "stagger": return { icon: "warn", text: "—", label, cls: "" };
     default: return { icon: "question", text: "", label: label || "", cls: "" };
   }
