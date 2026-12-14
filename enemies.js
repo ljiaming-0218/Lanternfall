@@ -170,6 +170,11 @@ export function intentHitDamage(enemy, light = null, keeperVulnerable = 0) {
   return Math.max(0, dmg);
 }
 
+/** Flat reduction is shared across hits, after modifiers but before Block. */
+export function crewHitCut(intent, hitIndex, damage) {
+  return Math.min(damage, Math.max(0, (intent?.crewCut || 0) - hitIndex * damage));
+}
+
 /** Short badge text + icon shown above the enemy's head. */
 export function intentBadge(enemy, light = null, keeperVulnerable = 0, previewInterrupt = false) {
   const m = enemy.intent;
@@ -184,7 +189,9 @@ export function intentBadge(enemy, light = null, keeperVulnerable = 0, previewIn
     case "attack": {
       const hits = m.hits || 1;
       const fmt = (v, h) => (h > 1 ? `${v}×${h}` : `${v}`);
-      let text = fmt(intentHitDamage(enemy, light, keeperVulnerable), hits);
+      const per = intentHitDamage(enemy, light, keeperVulnerable);
+      const amounts = Array.from({length:hits}, (_, i) => per - crewHitCut(m, i, per));
+      let text = amounts.every(n=>n===amounts[0]) ? fmt(amounts[0], hits) : amounts.join("+");
       // Selected dark strike preview: show the downgrade before committing,
       // e.g. 14→9 / 6×3→6×2, with the same modifiers as settlement.
       if (previewInterrupt && m.interruptible && !m.interrupted) {
@@ -200,6 +207,7 @@ export function intentBadge(enemy, light = null, keeperVulnerable = 0, previewIn
     case "debuff": return { icon: "spiral", text: t("intentDebuff"), label, cls: "buff" };
     case "heal": return { icon: "heart", text: `+${m.value}` + (m.windupNext ? " ⚠" : ""), label, cls: "guard" };
     case "charge": return { icon: "warn", text: t("intentCharging"), label, cls: "" };
+    case "stagger": return { icon: "warn", text: "—", label, cls: "" };
     default: return { icon: "question", text: "", label: label || "", cls: "" };
   }
 }

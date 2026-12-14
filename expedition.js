@@ -97,6 +97,7 @@ export function applyTideRoutes(map,seed){
  for(const n of map.nodes.values()){
   n.next=[];
   if(n.expKind==="gate")n.name=copy("下潜闸","Dive Gate");
+  if(/^e[123]R3$/.test(n.id)){n.haulJob=true;n.haulGuardName??=n.name;n.name=copy("吊索打捞","Winch Salvage");}
  }
  const edges=[];
  function link(from,to,flags){
@@ -115,20 +116,75 @@ export function applyTideRoutes(map,seed){
  map.edges=edges;
  return map;
 }
+export const AIR_MAX=6;
+export function applyFloodRoutes(map,seed){
+ const edges=[];
+ for(const n of map.nodes.values())n.next=[];
+ const add=(from,to,attrs={})=>{
+  if(!map.nodes.has(from)||!map.nodes.has(to)||edges.some(e=>e.from===from&&e.to===to))return;
+  const edge={from,to,...attrs};edges.push(edge);map.nodes.get(from).next.push(to);
+ };
+ for(let c=1;c<=3;c++){
+  const pre="e"+c;
+  const ring=(a,b,attrs={})=>{add(pre+a,pre+b,{air:1,ring:true,...attrs});add(pre+b,pre+a,{air:1,ring:true,...attrs});};
+  // A safe hub with three entrances, not three one-way lanes.
+  for(const a of ["L1","C1","R1"])ring("H",a);
+  const links=c===1?[["L1","L2"],["L2","C2"],["C1","C2"],["C2","C3"],["R1","R2"],["R2","R3"],["R3","R4"],["R2","C3"]]:
+    c===2?[["L1","L2"],["L2","R2"],["R1","R2"],["R2","R3"],["R3","R4"],["C1","C2"],["C2","C3"],["C3","R4"]]:
+          [["L1","L2"],["R1","R2"],["R2","L2"],["R2","R3"],["R3","R4"],["C1","C2"],["C2","R2"],["C2","C3"]];
+  for(const [a,b] of links)ring(a,b);
+  const hatch=stream(seed,"flood-hatch-"+c)()<.5?["L1","C3"]:["C1","R4"];
+  // An emergency shaft never enters the cache without passing the winch.
+  if(hatch[1]==="R4")hatch[1]="R3";
+  ring(...hatch,{air:2,shaft:true});
+  for(const t of ["L2","C3","R4"])ring(t,"G",{gate:true,air:0});
+  add(pre+"G",pre+"U",{gate:true,air:0});
+  if(c<3){
+    add(pre+"U","e"+(c+1)+"H",{transition:true,air:0});
+    add(pre+"G","e"+(c+1)+"H",{transition:true,bypass:true,air:3});
+  }
+ }
+ map.edges=edges;
+ return map;
+}
+export function airReserve(exp){return Math.max(0,Math.min(AIR_MAX,Number.isInteger(exp.air)?exp.air:AIR_MAX));}
+export function airEffects(exp,edge){
+ const air=airReserve(exp),cost=exp.floodline?(edge.air||0):0;
+ return {cost,airAfter:Math.max(0,air-cost),hpLoss:Math.max(0,cost-air)*2};
+}
 export const freshExp=()=>({version:EXP_VERSION,masks:[0,0,0],seals:[false,false,false],paid:[],offered:false,pollution:null,bossLight:null,bossBlock:0,
- firstCombat:true,nextId:0,trail:[]});
+ firstCombat:true,crewStance:"lamp",nextId:0,trail:[]});
+// Route intel is a real, one-use shortcut, not a bonus assigned on clicking a map label.
+export function applyGuideRoute(map,exp,current){
+ if(!exp.guide || exp.guideUsed || exp.ally!=="guppy" || !(exp.floodline?/^e1(?:[LCR]1|C2)$/:/^e1[LCR]1$/).test(current))return;
+ const to="e1R3",node=map.nodes.get(current);
+ if(!node||!map.nodes.has(to)||expEdge(map,current,to))return;
+ map.edges.push({from:current,to,guide:true,pivot:"raid",air:0});
+ node.next=[...new Set([...node.next,to])];
+}
 export function expEdge(map,from,to){return map.edges.find(e=>e.from===from&&e.to===to&&!e.closed);}
 export function availability(map,exp,player,from,to){
  const e=expEdge(map,from,to);const dest=map.nodes.get(to);
  if(!e||!dest)return {ok:false,reason:"edge"};
  if(e.gate&&!exp.seals[dest.cabin-1])return {ok:false,reason:"seal"};
+ if(e.guide&&exp.guideUsed)return {ok:false,reason:"used"};
+ if(exp.floodline&&dest.id.endsWith("R4")&&!Number.isInteger(exp.haulByCabin?.[dest.cabin-1]))
+   return {ok:false,reason:"winch",edge:e};
+ const air=airEffects(exp,e);
+ if(e.bypass&&(!exp.seals[map.nodes.get(from).cabin-1]||air.hpLoss))return {ok:false,reason:"air",edge:e,...air};
  if(e.gold&&!exp.paid.includes(from+">"+to)&&player.gold<e.gold)return {ok:false,reason:"gold"};
- return {ok:true,edge:e};
+ return {ok:true,edge:e,...air};
 }
 export function moveExp(map,exp,player,from,to){
  const a=availability(map,exp,player,from,to);if(!a.ok)return a;
  const key=from+">"+to, dest=map.nodes.get(to);
  if(a.edge.gold&&!exp.paid.includes(key)){player.gold-=a.edge.gold;exp.paid.push(key);}
+ if(exp.floodline){
+  exp.air=a.airAfter;
+  player.hp=Math.max(0,player.hp-a.hpLoss);
+  if(a.edge.transition)exp.air=AIR_MAX;
+ }
+ if(a.edge.guide)exp.guideUsed=true;
  if(dest.branch)exp.masks[dest.cabin-1]|=LANE[dest.branch];
  (exp.trail??=[]).push(key);
  return a;
@@ -187,4 +243,59 @@ export function applyRouteIncidents(map,exp,seed,current){
   n.next=pairs.map(([dest])=>prefix+dest);
  }
  return node&&table[node.cabin]?.source===current?table[node.cabin]:null;
+}
+
+// Prototype scoring: take the richest finished route in each cabin, never sum
+// multiple terminals. The deeper cabins pay more, but nothing is secured mid-run.
+export function haulCargo(cabin,pulls) {
+ if(![1,2,3].includes(cabin)||!Number.isInteger(pulls)||pulls<0||pulls>3)return 0;
+ return (pulls<=1?2:pulls+1)*cabin;
+}
+export function pullWinch(b){
+ const h=b.haul;
+ if(!h||h.pulls>=3||h.lastTurn===b.turn||b.busy||b.over||b.energy<1)return false;
+ b.energy--;h.pulls++;h.lastTurn=b.turn;
+ return true;
+}
+export function canLeaveWinch(b) {
+ const h=b.haul;
+ return Boolean(h&&h.pulls&&b.turn>h.lastTurn&&!b.busy&&!b.over&&b.enemies.some(e=>e.hp>0));
+}
+export function leaveWinch(b){
+ if(!canLeaveWinch(b))return false;
+ const h=b.haul;
+ h.escaped=true;b.over=true;b.won=true;
+ return true;
+}
+export function salvageValue(node,exp) {
+ if(!node?.terminal || ![1,2,3].includes(node.cabin))return 0;
+ if(node.branch==="R")return haulCargo(node.cabin,exp?.haulByCabin?.[node.cabin-1]??0);
+ return (node.branch==="C"?2:1)*node.cabin;
+}
+export function carriedSalvage(exp) {
+ return [0,1,2].reduce((sum,i)=>sum+(Number.isFinite(exp?.salvage?.[i])?exp.salvage[i]:0),0);
+}
+export function recoverSalvage(exp,node) {
+ const value=salvageValue(node,exp);
+ if(!value||exp.extractionResult)return 0;
+ const bag=(exp.salvage??=[0,0,0]);
+ const before=bag[node.cabin-1]||0;
+ bag[node.cabin-1]=Math.max(before,value);
+ return bag[node.cabin-1]-before;
+}
+export function extractionOffer(exp,node,cleared,hp) {
+ if(!exp||exp.extractionResult||!node||!cleared||!(hp>0)||node.expKind!=="exit"||![1,2].includes(node.cabin))return null;
+ const held=carriedSalvage(exp);
+ if(!held)return null;
+ return {cabin:node.cabin,held,maxNext:(node.cabin+1)*4};
+}
+export function expeditionOutcome(exp,outcome,node,seed,hp) {
+ if(!exp||exp.extractionResult)return null;
+ const cabin=node?.cabin||1;
+ if(outcome==="extracted"&&!extractionOffer(exp,node,true,hp))return null;
+ if(outcome==="cleared"&&(node?.expKind!=="exit"||cabin!==3||!(hp>0)))return null;
+ if(outcome==="lost"&&hp>0)return null;
+ if(!["extracted","cleared","lost"].includes(outcome))return null;
+ const held=carriedSalvage(exp);
+ return exp.extractionResult={outcome,cabin,seed,held,secured:outcome==="lost"?0:held};
 }

@@ -46,9 +46,38 @@ export function expLayout(map){
  }
  return {points,chambers,edges};
 }
+export const DIVE_VIEW={width:880,height:672};
+export function diveLayout(map){
+ const points=new Map();
+ const chambers=[{y:75,x:474},{y:272,x:473},{y:469,x:474}];
+ const xs=[[[355,319],[451,467,440],[575,592,604,555]],[[319,293],[450,459,431],[601,628,658,560]],[[285,247],[426,451,420],[622,667,702,600]]];
+ for(const n of map.nodes.values()){
+  const i=n.cabin-1,{x,y}=chambers[i];
+  let ax=x,ay=y;
+  if(n.branch){
+   const j="LCR".indexOf(n.branch),k=Number(n.id.slice(-1))-1;
+   ax=xs[i][j][k];
+   ay=y+[38,71,104,139][k]+(j===0&&k===1?13:0);
+  }else if(n.expKind==="gate"){ax=x+26;ay=y+140;}
+  else if(n.expKind==="exit"){ax=x+3;ay=y+170;}
+  points.set(n.id,{x:ax,y:ay,kind:n.expKind});
+ }
+ const keys=new Set(map.edges.map(e=>e.from+">"+e.to)),seen=new Set(),edges=[];
+ for(const edge of map.edges){
+  const a=points.get(edge.from),b=points.get(edge.to);
+  const k=edge.from+">"+edge.to,r=edge.to+">"+edge.from;
+  if(!a||!b||seen.has(k))continue;
+  const both=keys.has(r);seen.add(k);if(both)seen.add(r);
+  const dy=(a.y+b.y)/2;
+  const path=edge.bypass?`M${a.x},${a.y} C${a.x+90},${a.y-5} ${b.x+112},${b.y} ${b.x},${b.y}`:
+    `M${a.x},${a.y} C${a.x},${dy} ${b.x},${dy} ${b.x},${b.y}`;
+  edges.push({...edge,both,path});
+ }
+ return {points,chambers,edges};
+}
 const clamp=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
-export function expCamera(){
- const W=EXP_VIEW.width,H=EXP_VIEW.height;
+export function expCamera(view=EXP_VIEW){
+ const W=view.width,H=view.height;
  let w=W,h=H,fit=1,s=1,x=0,y=0;
  const bound=()=>{x=W*s<=w?(w-W*s)/2:clamp(x,w-W*s,0);y=H*s<=h?(h-H*s)/2:clamp(y,h-H*s,0);};
  return {
@@ -60,8 +89,8 @@ export function expCamera(){
   read(){return {x,y,s,fit};}
  };
 }
-export function bindExpCamera(board,world,tools,current){
- const cam=expCamera(),points=new Map();let dragging=false,suppress=false;
+export function bindExpCamera(board,world,tools,current,view=EXP_VIEW){
+ const cam=expCamera(view),points=new Map();let dragging=false,suppress=false;
  const render=()=>{
   const {x,y,s,fit}=cam.read();
   world.style.transform="translate("+x+"px,"+y+"px) scale("+s+")";

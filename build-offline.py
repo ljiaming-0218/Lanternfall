@@ -11,6 +11,7 @@ for unit in ("i18n","orientation","cards","art","audio","map","enemies","expedit
  registry.append("__units["+repr(unit)+"]=(()=>{\n"+s+"\nreturn {"+','.join(names)+"};\n})();")
 css='\n'.join((root/f).read_text() for f in ("style.css","expedition.css"))
 css=re.sub(r'url\("(fonts/[^"]+\.woff2)"\)',lambda m:'url("data:font/woff2;base64,'+base64.b64encode((root/m[1]).read_bytes()).decode()+'")',css)
+css=re.sub(r'url\("(assets/[^"]+\.webp)"\)',lambda m:'url("data:image/webp;base64,'+base64.b64encode((root/m[1]).read_bytes()).decode()+'")',css)
 h=(root/'index.html').read_text()
 h=re.sub(r'\s*<link rel="stylesheet" href="(?:style|expedition)\.css">','',h)
 h=h.replace('</head>', '<style>\n'+css+'\n</style></head>')

@@ -7,19 +7,20 @@ class El{
  set innerHTML(x){this.v=x;this.children=[];}get innerHTML(){return this.v;}
  addEventListener(k,f){this.handlers[k]=f;}append(...c){this.children.push(...c);}
  appendChild(c){this.children.push(c);return c;}replaceChildren(){this.children=[];}
- className="";setAttribute(){} querySelector(){return new El();}remove(){}closest(){return null;}
+ insertBefore(c,child){this.children.splice(this.children.indexOf(child),0,c);return c;}
+ className="";setAttribute(k,v){this.attrs??={};this.attrs[k]=v;} querySelector(){return new El();}remove(){}after(){}closest(){return null;}
 }
 const store=new Map();
-function boot(seed){
+function boot(seed,extra="",legacy=true){
  const els=new Map(),doc={body:new El(),documentElement:new El(),createElement:()=>new El(),createElementNS:()=>new El(),querySelector:()=>new El(),querySelectorAll:()=>[],
   getElementById:id=>{if(!els.has(id)){const n=new El();if(id==="overlay")n.tags.add("hidden");els.set(id,n);}return els.get(id);},addEventListener(){}};
  const storage={getItem:k=>store.get(k)||null,setItem:(k,v)=>store.set(k,v),removeItem:k=>store.delete(k)};
- const window={location:{search:"?seed="+seed},innerWidth:740,innerHeight:360,addEventListener(){}};
+ const window={location:{search:"?seed="+seed+extra},innerWidth:740,innerHeight:360,addEventListener(){}};
  const ctx=vm.createContext({document:doc,window,localStorage:storage,sessionStorage:storage,URLSearchParams,setTimeout:()=>0,clearTimeout(){},console});
  const suffix="return {};\n})();";
  const i=body.lastIndexOf(suffix);
  a(i>0);
- vm.runInContext(body.slice(0,i)+'window.qa={state,enterRoom,renderMap,renderBattle,showReward,renderExpRoom,newRun,continueRun,EXP_KEY,RUN_KEY,openExpStart,expTitle};'+body.slice(i),ctx);
+ vm.runInContext((legacy?body.slice(0,i).replace('keeper,floodline:true','keeper,floodline:false'):body.slice(0,i))+'window.qa={state,enterRoom,renderMap,renderBattle,showReward,renderExpRoom,newRun,continueRun,EXP_KEY,RUN_KEY,openExpStart,expTitle,showEnd,EXTRACTION_KEY,META_KEY};'+body.slice(i),ctx);
  return {q:window.qa,get:doc.getElementById,els};
 }
 const plain=(x)=>JSON.parse(JSON.stringify(x));
@@ -42,7 +43,7 @@ a.equal(g.get("exp-title").children[1].className,"exp-title-secondary");
 g.get("exp-title").children[0].handlers.click();a.equal(q.state.screen,"map");
 a.equal(q.state.exp.keeper,"tidehunter");
 a.equal(q.state.player.deck.map(c=>c.expId+":"+c.id).join(","),initialDeck);
-const walk=(el)=>[el,...el.children.flatMap(walk)];
+const walk=(el)=>!el?.children?[]:[el,...el.children.flatMap(walk)];
 function move(id,p=q){
  const app=p===q?g:res;
  const pin=walk(app.get("exp-root")).find(b=>b.dataset.expRoom===id);
@@ -60,7 +61,7 @@ move("e1L1");a.equal(q.state.battle.keeper,"tidehunter");a.equal(g.get("btn-run-
 a(q.state.battle.hand.some(c=>c.id==="lampStrike"));a(q.state.battle.hand.some(c=>c.id==="tideGuard"));
 a(q.state.battle.hand.some(c=>c.id==="keeperPact"));
 const recruit=q.state.battle.enemies[0];recruit.hp=1;q.renderBattle();
-const hire=g.get("exp-crew-actions").children.find(el=>el.className.includes("recruit"));
+const hire=g.get("exp-crew-actions").children.find(el=>el.className.includes("recruit")&&!el.className.includes("first-contact"));
 a(hire&&!hire.disabled);hire.handlers.click();
 const dialogue=g.get("exp-parley");
 const initialOil=q.state.battle.energy;dialogue.children.at(-1).handlers.click();a.equal(q.state.battle.energy,initialOil);a.equal(q.state.exp.ally,null);
@@ -90,6 +91,45 @@ move("e3C2",res.q);won(res.q);move("e3L2",res.q);
 selectBtn(res,1);move("e3G",res.q);move("e3U",res.q);a.equal(res.q.state.battle.block,6);
 won(res.q);a.equal(res.q.state.screen,"end");a.equal(store.has(res.q.EXP_KEY),false);
 a.equal(store.has(res.q.RUN_KEY),false);
+
+const winRecord=JSON.parse(store.get(res.q.EXTRACTION_KEY));
+a.deepEqual(winRecord.last,{outcome:"cleared",cabin:3,seed:777,held:8,secured:8});
+a.equal(winRecord.best,8);
+a.equal(JSON.parse(store.get(res.q.META_KEY)).deepUnlocked,0,"Expedition does not move the Classic ladder");
+const early=boot(777);
+early.get("exp-title").children[0].handlers.click();
+early.get("exp-role-choices").children[0].handlers.click();
+function moveEarly(app,id){const btn=walk(app.get("exp-root")).find(n=>n.dataset.expRoom===id);a(!btn.disabled);btn.handlers.click();}
+moveEarly(early,"e1L1");won(early.q);
+moveEarly(early,"e1C2");won(early.q);
+moveEarly(early,"e1L2");
+selectBtn(early,early.get("room-options").children.length-1);
+a.deepEqual(plain(early.q.state.exp.salvage),[1,0,0]);
+moveEarly(early,"e1G");
+a(!walk(early.get("exp-root")).some(x=>x.className.includes("exp-extract-btn")));
+moveEarly(early,"e1U");won(early.q);
+const resumedEarly=boot(777);resumedEarly.q.continueRun(resumedEarly.q.EXP_KEY);
+const escapeButton=walk(resumedEarly.get("exp-root")).find(x=>x.id==="exp-extract-panel").children.find(x=>x.className.includes("exp-extract-btn"));
+a(escapeButton,"Cleared gatekeeper offers early extraction after reload");
+escapeButton.handlers.click();
+resumedEarly.get("exp-extract-confirm").children.at(-1).handlers.click();
+a.equal(resumedEarly.q.state.screen,"map");
+a.equal(JSON.parse(store.get(early.q.EXTRACTION_KEY)).last.outcome,"cleared");
+escapeButton.handlers.click();
+resumedEarly.get("exp-extract-confirm").children.at(-2).handlers.click();
+a.equal(resumedEarly.q.state.screen,"end");
+a.equal(store.has(early.q.EXP_KEY),false);
+const extractRecord=JSON.parse(store.get(early.q.EXTRACTION_KEY));
+a.equal(extractRecord.last.outcome,"extracted");a.equal(extractRecord.last.secured,1);
+a.equal(extractRecord.best,8);
+const crash=boot(777);crash.get("exp-title").children[0].handlers.click();
+crash.get("exp-role-choices").children[0].handlers.click();
+crash.q.state.exp.salvage=[4,6,0];crash.q.state.player.hp=0;
+crash.q.showEnd(false);
+const lossRecord=JSON.parse(store.get(crash.q.EXTRACTION_KEY));
+a.equal(lossRecord.last.held,10);a.equal(lossRecord.last.secured,0);a.equal(lossRecord.best,8);
+console.log("PASS extraction through the map and confirm UI, reload, early cancellation, boss and loss; Classic progress remains independent.");
+
 const classic=boot(888), k=classic.q;
 classic.get("btn-start").handlers.click();
 a.equal(k.state.screen,"map");
@@ -127,3 +167,134 @@ a.equal(k.state.screen,"map");a.equal(k.state.seed,classicSeed);
 a.equal(k.state.player.deck.map(c=>c.id).join(","),classicDeck);
 console.log("PASS classic return, save/resume, restart confirmation, and save isolation.");
 console.log("PASS bundled title, role selection, save and return, room and rewards, reload same echo, carry to next combat, three cabin transitions, final end and separate save key");
+
+const winch=boot(777,"&scene=winch"), w=winch.q;
+a.equal(w.state.screen,"battle");
+a.equal(w.state.currentRoomId,"e1R3");
+a.notEqual(w.EXP_KEY,k.EXP_KEY);
+const controls=()=>winch.get("exp-winch-actions").children;
+controls()[2].handlers.click();
+a.equal(w.state.battle.haul.pulls,1);
+a(controls()[3].disabled);
+w.state.battle.turn=2;w.renderBattle();a(!controls()[3].disabled);
+controls()[3].handlers.click();
+const beforeGold=w.state.player.gold,beforeRelics=w.state.player.relics.length;
+w.showReward();
+a.equal(w.state.screen,"map");a.equal(w.state.exp.haulByCabin[0],1);
+a.equal(w.state.player.gold,beforeGold);a.equal(w.state.player.relics.length,beforeRelics);
+moveEarly(winch,"e1R4");selectBtn(winch,winch.get("room-options").children.length-1);
+a.equal(w.state.exp.salvage[0],2);
+a.equal(JSON.parse(store.get(w.EXP_KEY)).exp.salvage[0],2);
+console.log("PASS winch entry, real action bindings, non-kill exit, no elite drops, downstream haul, and trial save isolation.");
+
+for(const id of ["e1L1","e1C1","e1R1"]){
+ for(const key of store.keys())if(key.startsWith("guide-sample:"))store.delete(key);
+ const guide=boot(342444,"&scene=guide"), gq=guide.q;
+ a.equal(gq.state.screen,"map");
+ a.notEqual(gq.EXP_KEY,q.EXP_KEY);
+ moveEarly(guide,id);
+ const b=gq.state.battle;
+ a.equal(b.enemies[1].uid,b.guideUid);
+ const talk=()=>guide.get("exp-crew-actions").children.find(x=>x.className.includes("first-contact"));
+ a(talk());
+ const oil=b.energy;
+ talk().handlers.click();
+ guide.get("exp-parley").children.at(-1).handlers.click();
+ a.equal(b.energy,oil);a.equal(gq.state.exp.guide,undefined);
+ talk().handlers.click();
+ guide.get("exp-parley").children[2].handlers.click();
+ a.equal(b.energy,oil-2);a.equal(gq.state.exp.ally,"guppy");a.equal(gq.state.exp.guide,true);
+ a(!b.over);a(b.enemies[0].hp>0);
+ won(gq);
+ a.equal(JSON.parse(store.get(gq.EXP_KEY)).exp.guide,true);
+ const resumed=boot(342444,"&scene=guide");resumed.q.continueRun(resumed.q.EXP_KEY);
+ const short=walk(resumed.get("exp-root")).find(el=>el.className==="exp-fork-choice pivot guide");
+ // Tide rerouting on the right sometimes already directly reaches the winch.
+ if(short){short.handlers.click();a.equal(resumed.q.state.exp.guideUsed,true);}
+ else moveEarly(resumed,"e1R3");
+ a.equal(resumed.q.state.currentRoomId,"e1R3");
+ a.equal(resumed.q.state.battle.companion,"guppy");
+ a.equal(resumed.q.state.visited.has("e1R2"),false);
+}
+console.log("PASS all three opening routes offer a full-health guide; negotiation cancel, Oil payment, surviving foe, save/resume, optional tunnel and assist.");
+
+const flood=boot(342444,"&scene=flood",false), fq=flood.q;
+a(fq.state.exp.floodline);a.equal(fq.state.exp.air,6);
+moveEarly(flood,"e1C1");
+a.equal(fq.state.exp.air,5);
+a(!fq.state.battle.allowParley,"No first battle recruitment");
+a(flood.get("exp-companion-field").hidden);
+won(fq);
+const rooms=fq.state.stats.rooms;
+moveEarly(flood,"e1H");
+a.equal(fq.state.exp.air,4);
+moveEarly(flood,"e1C1");
+a.equal(fq.state.exp.air,3);a.equal(fq.state.stats.rooms,rooms);
+moveEarly(flood,"e1C2");won(fq);
+moveEarly(flood,"e1L2");a.equal(fq.state.exp.air,4);
+selectBtn(flood,flood.get("room-options").children.length-1);
+moveEarly(flood,"e1C2");moveEarly(flood,"e1L2");
+a.equal(fq.state.exp.air,2,"Refill only on first visit");
+moveEarly(flood,"e1G");
+const bypass=walk(flood.get("exp-root")).find(el=>/潜越守门战/.test(el.attrs?.["aria-label"]||el.textContent));
+a(bypass.disabled,"cannot bypass with only 2 oxygen");
+a(!walk(flood.get("exp-root")).find(x=>x.dataset.expRoom==="e1U").disabled);
+const saved=fq.state.exp.air;
+const reopened=boot(342444,"&scene=flood",false);
+a.equal(reopened.q.state.exp.air,saved);a.equal(reopened.q.state.currentRoomId,"e1G");
+a(reopened.q.state.map.nodes.get("e1G").next.includes("e2H"));
+const fresh=boot(123456,"",false);(fresh.get("exp-title").children.find(el=>el.className==="exp-title-secondary")||fresh.get("exp-title").children[0]).handlers.click();
+if(fresh.get("exp-confirm").children.length)fresh.get("exp-confirm").children[0].handlers.click();
+fresh.get("exp-role-choices").children[0].handlers.click();
+a(fresh.q.state.exp.floodline,"Normal new Expedition gets redesigned map");
+
+const ram=boot(342444,"&scene=ram",false), rq=ram.q;
+const ra=()=>ram.get("exp-crew-actions").children.find(x=>x.className==="exp-crew-btn ram");
+const [elite,other]=rq.state.battle.enemies;
+a(elite.intent.interruptible);const eliteHp=elite.hp, otherHp=other.hp;
+ra().handlers.click();ram.get("exp-ram").children.at(-1).handlers.click();
+a(!rq.state.battle.companionUsed);a.equal(elite.hp,eliteHp);
+ra().handlers.click();ram.get("exp-ram").children[1].handlers.click();
+a.equal(elite.intent.value,14);a.equal(elite.hp,eliteHp-6);a.equal(other.hp,otherHp);
+a(ra().disabled);a(!ram.get("exp-crew-actions").children.some(x=>x.textContent.includes("呼援")));
+console.log("PASS redesigned map: oxygen, backtrack, no duplicate rewards/refill, gatekeeper fallback, reload; targeted ram and shared assist.");
+
+const crew=boot(342444,"&scene=crew",false), cq=crew.q;
+const labels=()=>walk(crew.get("exp-companion-field")).map(el=>el.textContent).join(" ");
+const fish=()=>crew.get("exp-crew-actions").children.find(x=>x.textContent.includes("提灯幼鱼"));
+a(fish(),"Fixture shows a wounded guppy");
+fish().handlers.click();
+const deal=()=>crew.get("exp-parley").children.find(x=>x.textContent.includes("25 金"));
+a(!deal().disabled);crew.get("exp-parley").children.at(-1).handlers.click();
+a.equal(cq.state.exp.ally,null);
+const gold=cq.state.player.gold, oil=cq.state.battle.energy;
+fish().handlers.click();deal().handlers.click();
+a.equal(cq.state.player.gold,gold-25);a.equal(cq.state.battle.energy,oil-2);
+a.equal(cq.state.exp.ally,"guppy");a(!cq.state.battle.over);
+a(!crew.get("exp-companion-field").hidden);
+a(labels().includes("提灯幼鱼"));a(labels().includes("下场可行动"));
+won(cq);
+a(walk(crew.get("exp-root")).some(x=>x.className==="exp-log-roster"));
+moveEarly(crew,"e1R3");
+a(!crew.get("exp-companion-field").hidden);a(labels().includes("可呼援"));
+console.log("PASS no first-battle recruitment; paid delayed contract changes visible companion at once plus next fight.");
+const cf=boot(342444,"&scene=crew",false), cfq=cf.q;
+const fbh=cfq.state.battle;
+const beforeHint=fbh.enemies[0];beforeHint.hp=beforeHint.maxHp;
+cfq.renderBattle();
+a(!cf.get("exp-crew-actions").children.some(e=>e.textContent.includes("锈铜蟹")),"Full-health foe does not offer a dialogue");
+a(walk(cf.get("enemy-zone")).some(e=>/招安 ≤25% · 25 金＋2 油/.test(e.textContent)),"Exact contract displayed before reaching the threshold");
+const cfFish=()=>cf.get("exp-crew-actions").children.find(e=>e.textContent==="交谈：提灯幼鱼");
+cfFish().handlers.click();cf.get("exp-parley").children.find(e=>e.textContent.includes("25 金")).handlers.click();
+won(cfq);
+const toggle=()=>walk(cf.get("exp-root")).find(e=>e.textContent==="潮侧 · 撞击");
+a(toggle());a.equal(toggle().attrs["aria-pressed"],"false");toggle().handlers.click();
+a.equal(toggle().attrs["aria-pressed"],"true");
+a.equal(JSON.parse(store.get(cfq.EXP_KEY)).exp.crewStance,"tide");
+cfq.continueRun(cfq.EXP_KEY);
+a.equal(toggle().attrs["aria-pressed"],"true");
+moveEarly(cf,"e1R3");
+a.equal(cfq.state.battle.companionStance,"tide");
+a(cf.get("exp-crew-actions").children.some(e=>e.textContent==="随从撞击 · 选目标"));
+a(!cf.get("exp-crew-actions").children.some(e=>e.textContent.startsWith("呼援：")));
+console.log("PASS early contract UI, map stance switch with pressed state, reload, next battle action isolation");

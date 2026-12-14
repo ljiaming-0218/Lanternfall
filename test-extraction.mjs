@@ -1,0 +1,45 @@
+import a from "node:assert/strict";
+import {newExpMap,freshExp,salvageValue,recoverSalvage,carriedSalvage,extractionOffer,expeditionOutcome,haulCargo,pullWinch,leaveWinch,canLeaveWinch} from "./expedition.js";
+const {nodes}=newExpMap(777);
+const get=id=>nodes.get(id);
+for(const c of [1,2,3]){
+ for(const [lane,value] of [["L2",c],["C3",2*c],["R4",4*c]])a.equal(salvageValue(get("e"+c+lane),{haulByCabin:[3,3,3]}),value);
+}
+const e=freshExp();e.haulByCabin=[3,3,3];
+a.equal(recoverSalvage(e,get("e1R3")),0);
+a.equal(recoverSalvage(e,get("e1L2")),1);
+a.equal(recoverSalvage(e,get("e1L2")),0);
+a.equal(recoverSalvage(e,get("e1C3")),1);
+a.equal(recoverSalvage(e,get("e1R4")),2);
+a.equal(recoverSalvage(e,get("e1L2")),0);
+a.equal(carriedSalvage(e),4);
+a.equal(extractionOffer(e,get("e1G"),true,25),null);
+a.equal(extractionOffer(e,get("e1U"),false,25),null);
+a.equal(extractionOffer(e,get("e1U"),true,0),null);
+a.deepEqual(extractionOffer(e,get("e1U"),true,25),{cabin:1,held:4,maxNext:8});
+a.equal(extractionOffer(e,get("e3U"),true,25),null);
+const copy=()=>JSON.parse(JSON.stringify(e));
+a.equal(expeditionOutcome(copy(),"extracted",get("e1G"),777,25),null);
+const first=copy();
+a.deepEqual(expeditionOutcome(first,"extracted",get("e1U"),777,2),{outcome:"extracted",cabin:1,seed:777,held:4,secured:4});
+a.equal(expeditionOutcome(first,"extracted",get("e1U"),777,2),null);
+a.equal(recoverSalvage(first,get("e2R4")),0);
+const later=copy();
+recoverSalvage(later,get("e2C3"));
+a.deepEqual(expeditionOutcome(later,"lost",get("e2C2"),777,0),{outcome:"lost",cabin:2,seed:777,held:8,secured:0});
+const deep=copy();
+recoverSalvage(deep,get("e2R4"));recoverSalvage(deep,get("e3R4"));
+a.equal(expeditionOutcome(deep,"cleared",get("e2U"),777,15),null);
+a.equal(expeditionOutcome(deep,"cleared",get("e3U"),777,1).secured,24);
+console.log("PASS terminal scores, cap per cabin, legal exits, no duplicate settlement, loss and final boss extraction");
+
+const b={haul:{cabin:1,pulls:0,lastTurn:0},turn:1,busy:false,over:false,energy:3,enemies:[{hp:10}]};
+a.equal(canLeaveWinch(b),false);
+a(pullWinch(b));a.equal(b.energy,2);a(!pullWinch(b),"One pull per turn");
+a(!leaveWinch(b),"Must survive a full enemy phase after the latest pull");
+b.turn=2;a(canLeaveWinch(b));b.busy=true;a(!pullWinch(b));a(!leaveWinch(b));b.busy=false;
+a(pullWinch(b));a(!leaveWinch(b));b.turn=3;
+a.equal(haulCargo(1,b.haul.pulls),3);
+a(leaveWinch(b));a.equal(b.enemies[0].hp,10);a(b.over&&b.haul.escaped);a(!leaveWinch(b));
+for (const [i,n] of [[0,2],[1,2],[2,3],[3,4]])a.equal(haulCargo(1,i),n);
+console.log("PASS winch resource cost, per-turn cap, mandatory survival, early haul, and live enemy escape.");
