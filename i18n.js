@@ -41,7 +41,7 @@ export function t(key, vars = {}) {
   const dict = STRINGS[currentLang] || STRINGS.en;
   let text = dict[key] ?? STRINGS.en[key] ?? key;
   for (const [name, value] of Object.entries(vars)) {
-    text = text.replaceAll(`{${name}}`, String(value));
+    text = text.split(`{${name}}`).join(String(value));
   }
   return text;
 }

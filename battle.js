@@ -614,7 +614,7 @@ export function playCard(player, battle, card, target, events) {
 }
 
 export function companionKind(id){
- if(!id||!Object.hasOwn(ENEMY_LIBRARY,id)||ENEMY_LIBRARY[id].boss||ENEMY_LIBRARY[id].elite)return null;
+ if(!id||!Object.prototype.hasOwnProperty.call(ENEMY_LIBRARY,id)||ENEMY_LIBRARY[id].boss||ENEMY_LIBRARY[id].elite)return null;
  if(["crab","glassPuffer","squid"].includes(id))return "guard";
  if(["guppy","angler","lampThief"].includes(id))return "light";
  return "brine";
