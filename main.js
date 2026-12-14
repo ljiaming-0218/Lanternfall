@@ -6,7 +6,7 @@ import { CARD_LIBRARY, RELIC_LIBRARY, cardDef, cardDisplayName, draftChoices,
   makeCard, makeRng, needsTarget, relicDisplayName, relicDisplayText,
   starterDeck } from "./cards.js";
 import { ENEMY_LIBRARY, enemyDisplayName, intentBadge, pickEncounter, spawnEnemy } from "./enemies.js";
-import { ROOM_TYPES, actOf, floorY, generateMap, reachableRooms, roomBlurb, roomLabel } from "./map.js";
+import { ROOM_TYPES, actOf, generateMap, reachableRooms, roomBlurb, roomLabel } from "./map.js";
 import { getLang, setLang, t } from "./i18n.js";
 import { burnCard, cardLightGain, checkBattleEnd, dialLimit, effectiveCost, healKeeper,
   isDarkCard, lightBonus, lightTier, litCount, newBattle, playCard,
@@ -218,9 +218,12 @@ function loadRunSave(key = RUN_KEY) {
 function clearRunSave(key = runKey()) {
   try { localStorage.removeItem(key); } catch { /* ignore */ }
 }
+let classicMapView = "full";
+
 function continueRun(key = RUN_KEY) {
   const save = loadRunSave(key);
   if (!save) return;
+  classicMapView = "full";
   state.exp=save.exp||null;
   if(state.exp&&(state.exp.version!==EXP_VERSION||!Array.isArray(save.expEdges))){toast(expT("远征存档版本不支持","Unsupported expedition save"));return;}
   state.seed = save.seed;
@@ -292,6 +295,7 @@ function continueRun(key = RUN_KEY) {
 
 /* ------------------------------------------------------------------ setup */
 function newRun(seed, deep = 0, opts = {}) {
+  classicMapView = "full";
   state.seed = seed;
   state.exp=opts.exp?{...freshExp(),keeper:keeperSpec(opts.keeper)?.id||null,ally:null,roleKit:1}:null;
   state.deep = deep;
@@ -591,61 +595,93 @@ function renderExpRoom(node){
  opt(node.terminal?"离开并取舱门钥匙":"离开",node.terminal?"Leave with key":"Leave","不再领取其他奖励","No other reward",finish(),false,"walk");
 }
 
-function mapBoardHtml(interactive) {
+function mapBoardHtml(interactive, view = "full") {
   const reachable = new Set(reachableRooms(state.map, state.currentRoomId, state.visited));
-  // One cabin (act) at a time so nodes never pile up; include the next
-  // cabin's entry row as a gate preview. Overlay shows the full tower.
-  const cur = state.currentRoomId ? state.map.nodes.get(state.currentRoomId) : null;
-  const act = interactive ? actOf(cur ? cur.floor : 0) : null;
-  const lo = act ? (act - 1) * 5 : 0, hi = act ? Math.min(14, act * 5) : 14;
-  const inView = (n) => n && n.floor >= lo && n.floor <= hi;
-  const yOf = (n) => (act ? 90 - (80 * (n.floor - lo)) / Math.max(1, hi - lo) : floorY(n.floor)) + (n.yOff || 0) * (act ? 1 : 0.35);
-  let lines = "";
-  const drawn = new Set();
-  for (const node of state.map.nodes.values()) {
-    if (!inView(node)) continue;
-    for (const nextId of node.next) {
-      const up = state.map.nodes.get(nextId);
-      if (!inView(up)) continue;
-      const key = [node.id, nextId].sort().join("|");
-      if (drawn.has(key)) continue; drawn.add(key);
-      // Loop/sideways edges only show when traversable now or already walked.
-      const liveEdge = node.id === state.currentRoomId && reachable.has(nextId);
-      if (up.floor <= node.floor && !liveEdge && !(state.visited.has(node.id) && state.visited.has(nextId))) continue;
-      const live = node.id === state.currentRoomId && reachable.has(nextId);
-      const cross = node.floor === up.floor || (node.branch != null && up.branch != null && node.branch !== up.branch);
-      lines += `<line class="${live ? "live" : cross ? "cross" : ""}" x1="${node.x}%" y1="${yOf(node)}%" ` +
-        `x2="${up.x}%" y2="${yOf(up)}%"></line>`;
+  const cur = state.map.nodes.get(state.currentRoomId);
+  const act = actOf(cur ? cur.floor : 0);
+  const last = state.map.floors.length - 1;
+  const focused = view === "focus";
+  // Focus includes the next cabin entrance, so it cannot hide a legal exit.
+  const reachableDepths = [...reachable].map(id=>state.map.nodes.get(id).floor);
+  const lo = focused ? Math.min((act - 1) * 5, ...reachableDepths) : 0;
+  const hi = focused ? Math.min(last, Math.max(act * 5, ...reachableDepths)) : last;
+  const inView = n => n && n.floor >= lo && n.floor <= hi;
+  const yOf = floor => 6 + 88 * (floor - lo) / Math.max(1, hi - lo);
+  let lines = "", labels = "";
+  for (let f = lo; f <= hi; f++) {
+    labels += `<span class="classic-depth-tick${f === cur?.floor ? " here" : ""}" style="top:${yOf(f)}%">${String(f+1).padStart(2,"0")}</span>`;
+    if (f > lo && f % 5 === 0) {
+      const y = (yOf(f-1)+yOf(f))/2;
+      lines += `<line class="act-line" x1="5%" x2="97%" y1="${y}%" y2="${y}%"></line>`;
     }
   }
-  if (act && hi > lo + 4) { const y = (yOf({floor:hi-1}) + yOf({floor:hi})) / 2;
-    lines += `<line class="act-line" x1="4%" y1="${y}%" x2="96%" y2="${y}%"></line>` +
-      `<text class="act-label" x="5%" y="${y - 0.6}%">${getLang() === "zh" ? `第${act + 1}舱` : `CABIN ${act + 1}`}</text>`; }
+  const drawn = new Set();
+  const xOf = n => 4 + n.x*.92;
+  for (const node of state.map.nodes.values()) {
+    if (!inView(node)) continue;
+    for (const id of node.next) {
+      const next = state.map.nodes.get(id);
+      if (!inView(next)) continue;
+      const key = [node.id,id].sort().join("|");
+      if (drawn.has(key)) continue;
+      drawn.add(key);
+      const live = (node.id === cur?.id && reachable.has(id)) ||
+                   (id === cur?.id && reachable.has(node.id));
+      const lateral = node.floor === next.floor ||
+          (node.branch != null && next.branch != null && node.branch !== next.branch);
+      lines += `<line class="${live ? "live" : lateral ? "cross" : ""}" x1="${xOf(node)}%" y1="${yOf(node.floor)}%" x2="${xOf(next)}%" y2="${yOf(next.floor)}%"></line>`;
+    }
+  }
   let nodes = "";
   for (const node of state.map.nodes.values()) {
     if (!inView(node)) continue;
-    const room = ROOM_TYPES[node.type];
-    const cls = ["map-node",
-      node.type === "boss" ? "boss" : "",
-      state.visited.has(node.id) ? "done" : "",
-      node.id === state.currentRoomId ? "current" : "",
-      interactive && reachable.has(node.id) ? "reachable" : "",
-    ].join(" ");
-    nodes += `<div class="${cls}" data-room="${node.id}" title="${roomLabel(node.type)}: ${roomBlurb(node.type)}" ` +
-      `style="left:${node.x}%;top:${yOf(node)}%">${iconSvg(room.icon, "icon node-icon")}<small>${roomLabel(node.type)}</small></div>`;
+    const canGo = interactive && reachable.has(node.id);
+    const current = node.id === cur?.id;
+    const label = expT("深度 ", "Depth ") + (node.floor+1) + " · " + roomLabel(node.type);
+    const cls = ["map-node",node.type,node.type === "boss" ? "boss" : "",
+      state.visited.has(node.id) ? "done" : "",current ? "current" : "",
+      canGo ? "reachable" : ""].join(" ");
+    const tag = canGo ? "button" : "div";
+    nodes += `<${tag}${canGo ? ' type="button"' : ""} class="${cls}" data-room="${node.id}" data-depth="${node.floor+1}"${current ? ' aria-current="location"' : ""} aria-label="${label}" title="${label}: ${roomBlurb(node.type)}" style="left:${xOf(node)}%;top:${yOf(node.floor)}%">${iconSvg(ROOM_TYPES[node.type].icon,"icon node-icon")}<small>${roomLabel(node.type)}</small></${tag}>`;
   }
-  return { lines, nodes };
+  return { lines,nodes:labels+nodes };
+}
+
+function paintClassicMap() {
+  const full = classicMapView === "full";
+  const board = $("map-board");
+  board.classList.toggle("classic-overview",full);
+  const fullButton = $("btn-classic-full"), focusButton = $("btn-classic-focus");
+  fullButton.textContent = expT("全图","Full map");
+  focusButton.textContent = expT("放大当前区域","Zoom current area");
+  fullButton.setAttribute("aria-pressed",String(full));
+  focusButton.setAttribute("aria-pressed",String(!full));
+  const cur = state.map.nodes.get(state.currentRoomId);
+  $("classic-depth").textContent = cur
+    ? expT("当前位置 · 深度 ", "You are here · depth ") + (cur.floor+1) + " / " + state.map.floors.length
+    : expT("入口在上方 · 最深处在下方","Entrances above · deepest room below");
+  const {lines,nodes} = mapBoardHtml(true,classicMapView);
+  $("map-lines").innerHTML = lines;
+  $("map-nodes").innerHTML = nodes;
+  for (const el of document.querySelectorAll("#map-nodes button.reachable"))
+    el.addEventListener("click", () => {
+      if (state.exp || !reachableRooms(state.map,state.currentRoomId,state.visited).includes(el.dataset.room))return;
+      enterRoom(state.map.nodes.get(el.dataset.room));
+    });
+}
+
+for (const [id,view] of [["btn-classic-full","full"],["btn-classic-focus","focus"]]) {
+  $(id).addEventListener("click", () => {
+    if (state.exp || state.screen !== "map" || classicMapView === view) return;
+    classicMapView = view;
+    paintClassicMap();
+  });
 }
 
 function renderMap() {
   if(state.exp)return renderExpMap();
   $("exp-root").hidden=true;$("classic-map").hidden=false;
-  const { lines, nodes } = mapBoardHtml(true);
-  $("map-lines").innerHTML = lines;
-  $("map-nodes").innerHTML = nodes;
-  for (const el of document.querySelectorAll("#map-nodes .reachable")) {
-    el.addEventListener("click", () => enterRoom(state.map.nodes.get(el.dataset.room)));
-  }
+  paintClassicMap();
   showScreen("map");
   saveRun("map");
 }
@@ -1930,9 +1966,9 @@ function openMapOverlay() {
   if(state.exp){openOverlay(expT("三舱路线","Cabin Routes"),CABINS.map((x,i)=>`<p>${i+1} · ${x.name[getLang()]}</p>`).join(""),"map");return;}
   const { lines, nodes } = mapBoardHtml(false);
   openOverlay(t("mapTitle"),
-    `<div id="map-board" class="overlay-map-board"><svg id="map-lines" preserveAspectRatio="none">${lines}</svg>` +
-    `<div id="map-nodes">${nodes}</div></div>` +
-    `<div id="map-legend">${Object.entries(ROOM_TYPES).map(([type, r]) =>
+    `<div class="classic-map-board classic-overview classic-map-preview"><svg class="classic-map-lines" aria-hidden="true" preserveAspectRatio="none">${lines}</svg>` +
+    `<div class="classic-map-nodes">${nodes}</div></div>` +
+    `<div class="classic-preview-legend">${Object.entries(ROOM_TYPES).map(([type, r]) =>
       `<span>${iconSvg(r.icon, "icon legend-icon")} ${roomLabel(type)}</span>`).join("")}</div>`, "map");
 }
 
@@ -2324,9 +2360,9 @@ function applyStaticI18n() {
   $("rule-kindle").textContent = t("ruleKindle");
   $("rule-intents").textContent = t("ruleIntents");
   $("mode-exp-title").textContent=expT("三舱远征","Three Cabins Expedition");
-  $("mode-exp-copy").textContent=expT("三舱全图 · 角色特性 · 随机起手 · 可选压舱打捞","Panoramic map · keeper traits · random opening deck · optional salvage");
+  $("mode-exp-copy").textContent=expT("随机起手 · 潮变改道 · 招安队友","Random opening deck · tidebreak routes · enemy recruitment");
   $("mode-classic-title").textContent=expT("经典下潜","Classic Descent");
-  $("mode-classic-copy").textContent=expT("经典塔图 · 固定基础牌组 · 可选深潜难度","Classic tower map · standard starting deck · optional Deep Dive tiers");
+  $("mode-classic-copy").textContent=expT("15 层全图 · 固定起手 · 自选深潜难度","15-depth tower · standard starting deck · optional Deep Dive tiers");
   $("btn-start").textContent = t("begin");
   $("title-keys").innerHTML = t("keysLine");
   $("map-title-text").textContent = t("mapTitle");

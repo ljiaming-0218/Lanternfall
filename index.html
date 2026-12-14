@@ -125,10 +125,15 @@
 
   <section id="screen-map" class="screen hidden"><div id="exp-root" hidden></div><div id="classic-map">
     <div class="panel map-panel">
-      <h2><span id="map-title-text">The Drowned Tower</span> <span class="panel-note" id="map-note">— pick a glowing room; the Maw waits at the top</span></h2>
-      <div id="map-board">
-        <svg id="map-lines" preserveAspectRatio="none"></svg>
-        <div id="map-nodes"></div>
+      <h2><span id="map-title-text">The Drowned Tower</span> <span class="panel-note" id="map-note">— pick a glowing room; the Maw waits at the bottom</span></h2>
+      <div class="classic-map-tools" role="group" aria-label="Map view / 地图视图">
+        <button id="btn-classic-full" type="button" aria-controls="map-board" aria-pressed="true">Full map</button>
+        <button id="btn-classic-focus" type="button" aria-controls="map-board" aria-pressed="false">Current cabin</button>
+        <span id="classic-depth" aria-live="polite"></span>
+      </div>
+      <div id="map-board" class="classic-map-board classic-overview">
+        <svg id="map-lines" class="classic-map-lines" aria-hidden="true" preserveAspectRatio="none"></svg>
+        <div id="map-nodes" class="classic-map-nodes"></div>
       </div>
       <div id="map-legend"></div>
     </div>
